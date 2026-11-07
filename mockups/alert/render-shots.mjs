@@ -14,6 +14,9 @@ let p=await scene(false);
 await go(p,'bills','week');await p.locator('.invoice',{hasText:'Nov 2'}).first().scrollIntoViewIfNeeded();await p.waitForTimeout(400);await p.screenshot({path:O+'paidprev/app-nov2-card.png'});
 await p.locator('.invoice',{hasText:'Nov 9'}).first().scrollIntoViewIfNeeded().catch(()=>{});await p.waitForTimeout(300);await p.screenshot({path:O+'paidprev/app-nov9-card.png'});
 await go(p,'bills','money');await p.screenshot({path:O+'paidprev/app-money-panel.png'});
+await go(p,'bills','month');await p.screenshot({path:O+'paidprev/app-statement-top.png'});await p.mouse.wheel(0,700);await p.waitForTimeout(400);await p.screenshot({path:O+'paidprev/app-statement-bottom.png'});
+await go(p,'here');await p.screenshot({path:O+'paidprev/app-home.png'});
+require_txt:{const t=await p.evaluate(()=>{const F=__ls.D().families[0].id;return __ls.invText(__ls.weekBill(F,F+'|2026-11-02'))});(await import('fs')).writeFileSync(O+'paidprev/share-text-nov2.txt',t)}
 // B: example if Oct 26 had NOT been paid
 p=await scene(true);
 await go(p,'kids');await go(p,'here');await p.waitForTimeout(500);await p.screenshot({path:O+'alert/1-popup-once.png'});

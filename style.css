@@ -173,3 +173,4 @@ main.enter{animation:enter .35s cubic-bezier(.2,.8,.2,1)}@keyframes enter{from{o
 .chip.amber{background:linear-gradient(145deg,#ffc94d,#e09a00)}
 .duecard.cd-card{background:linear-gradient(145deg,#fff8e1,#ffecb3);color:#7a5200}
 .pill.calm.st-upcoming{background:#fff3cd!important;color:#7a5200!important;border-color:#f0c24b!important}
+.sumgrid .hl-amber{background:linear-gradient(145deg,#fff8e1,#ffe08a)!important;color:#7a5200!important;border-color:#f0c24b!important}
