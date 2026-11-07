@@ -20,10 +20,20 @@ This is a plan only. Nothing is built or uploaded until Simon approves the mocku
    - Shows a ring (progress drawable), the $ amount, "earned this week · of $150.00", Mon–Thu day dots, and a "Live · in care" or "Not in care" dot.
    - During care, CareService pushes an update every minute. Otherwise the system's 30-minute update applies.
    - Tapping it opens the app.
-3. **Earned-pay math** (display only; it doesn't touch the ledger or billing)
-   - Weekly rate R (currently $150) divided by 4 equals the day rate ($37.50). Each Mon–Thu day builds up evenly from 0:00 to 24:00, and the total is capped at R.
-   - It uses the family's current rate, from the same rate lookup the app uses for bills.
-   - In-app Live pay card: `setInterval` every 1 s. Widget and notification: every 60 s in care.
+3. **Earned-pay math** (display only; it doesn't touch the ledger or billing). Simon decided this on Nov 6.
+   - Pay builds up **only while at least one of the family's kids is checked in**. When none are checked in it's **paused** and stays frozen at the amount from the last check-out.
+     - The widget then says "Paused · last care <day time>", and there's no notification.
+   - Overlapping siblings count once: the clock runs while *any* kid in the family is checked in. This matches the app's "longest kid each day" rule.
+   - Hourly rate = day rate ÷ typical care day.
+     - Day rate = weekly rate ÷ 4 = $37.50.
+     - Typical care day = the average length of that family's past checked-in days (from saved check-in and check-out records), or **9 h** if there are none.
+     - Example: Jones averages 7.5 h, so about $5.00/hr.
+   - Caps: **$37.50 per day**, Mon–Thu only, and **$150 per week**. Fridays and weekends add nothing to Live pay.
+   - In-app card: `setInterval` every 1 s while in care. Widget and notification: every 60 s while in care.
+   - Mockup amounts:
+     - Tue noon, in since 8:02: Mon $37.50 + Tue $19.83 = **$57.33**
+     - Paused Tue 6:30 PM, last check-out 3:30 PM: **$74.83**
+     - After Thu: **$150.00**
 4. **Only ongoing notification:** past-due alerts stay in the app (banner, glow, home strip, one-time popup). No push notifications for money.
 5. **Family check-in (web app):**
    - On the Here screen, kids are grouped by family, each under a family header button.
@@ -31,5 +41,5 @@ This is a plan only. Nothing is built or uploaded until Simon approves the mocku
    - The header turns green when all are in and yellow when some are in.
    - Each kid's own Check in/out and Home/School buttons still work one kid at a time.
    - There is no "all kids" button.
-6. **Tests:** family header checks in only that family's kids; a single kid can be checked out on their own; `careChanged` fires; Live pay math (Tue noon = $56.25, after Thu = $150.00, capped); billing and owed figures unchanged (full `test.mjs` still passes).
+6. **Tests:** family header checks in only that family's kids; a single kid can be checked out on their own; `careChanged` fires; Live pay math (builds only while checked in; paused when no one is in; average-day rate with a 9 h default; $37.50/day and $150/week caps; siblings counted once); billing and owed figures unchanged (full `test.mjs` still passes).
 7. **Build:** `build.sh`, version bump 1.0.5. Upload to Drive "Play store files/Little Stars" only after Simon says OK.
