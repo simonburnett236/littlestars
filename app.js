@@ -71,12 +71,14 @@ function ledger(famId){const ks=D.kids.filter(k=>k.family===famId).map(k=>k.id),
  const last=new Date(Math.max(t0,...times)),out=[],open=[];
  for(;d<=last||(d.getFullYear()===last.getFullYear()&&d.getMonth()===last.getMonth());d=new Date(d.getFullYear(),d.getMonth()+1,1)){
   for(const w of monthWeeksRaw(famId,d.getFullYear(),d.getMonth())){
-   w.prevLines=open.filter(o=>o.rem>0.004).map(o=>{const late=isPastDue(o.due);const tag=late?' · past due':(o.rem<o.charges?', partly paid':', unpaid');return{label:`Previous balance (week of ${fmtD(o.mon)}${tag})`,amt:o.rem,mon:o.mon,due:o.due,pastDue:late}});
-   w.prev=w.prevLines.reduce((s,l)=>s+l.amt,0);const me={key:w.key,mon:w.mon,due:w.due,charges:w.charges,rem:w.charges};open.push(me);
+   const prevOpen=open.filter(o=>o.rem>0.004).map(o=>({o,amt:o.rem}));
+   w.prev=prevOpen.reduce((s,l)=>s+l.amt,0);const me={key:w.key,mon:w.mon,due:w.due,charges:w.charges,rem:w.charges};open.push(me);
    let extra=0;for(const p of w.pays){let a=p.amt;for(const o of open){if(a<=0)break;const t=Math.min(o.rem,a);o.rem-=t;a-=t}extra+=a}
    if(extra>0)open.push({key:w.key+'#credit',mon:w.mon,due:w.due,charges:-extra,rem:-extra});// overpayment -> credit
    // net credits against later charges
    const cr=open.filter(o=>o.rem<0);for(const c of cr){for(const o of open){if(c.rem>=0)break;if(o.rem>0){const t=Math.min(o.rem,-c.rem);o.rem-=t;c.rem+=t}}}
+   // Label previous weeks by what is left AFTER this week's payments (FIFO), so a week this card's payments cleared reads 'paid', not 'past due'.
+   w.prevLines=prevOpen.map(({o,amt})=>{const left=Math.max(0,o.rem),cleared=left<=0.004,late=!cleared&&isPastDue(o.due);const tag=cleared?' · paid':late?' · past due':(left<o.charges-0.004?', partly paid':', unpaid');return{label:`Previous balance (week of ${fmtD(o.mon)}${tag})`,amt,left,paidOff:cleared,mon:o.mon,due:o.due,pastDue:late}});
    w.totalDue=w.prev+w.charges;w.paid=w.pays.reduce((s,p)=>s+p.amt,0);w.balance=open.reduce((s,o)=>s+o.rem,0);
    // Amount due = past-due remaining ONLY (never inflate with not-yet-due / coming-due)
    w.pastDue=open.reduce((s,o)=>s+(o.rem>0.004&&isPastDue(o.due)?o.rem:0),0);
