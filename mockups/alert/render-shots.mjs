@@ -1,7 +1,7 @@
 import {chromium} from '/workspace/babysit-app/node_modules/playwright/index.mjs';
 const O='/workspace/babysit-app/mockups/',U='http://localhost:8123/';
 const b=await chromium.launch();
-async function scene(unpaid){const ctx=await b.newContext({viewport:{width:412,height:915},deviceScaleFactor:2});const p=await ctx.newPage();await p.goto(U);await p.evaluate(()=>__ls.ready);
+async function scene(unpaid){const ctx=await b.newContext({viewport:{width:412,height:915},deviceScaleFactor:2,serviceWorkers:'block'});const p=await ctx.newPage();await p.goto(U+'?v='+Date.now());await p.evaluate(()=>__ls.ready);
  await p.click('text=Add a kid');await p.fill('#fn','Jones');await p.fill('#fp','Parent Jones');await p.click('#fs');await p.fill('#kn','Kid Jones');await p.click('#ks');
  await p.evaluate(async(unpaid)=>{const D=__ls.D(),F=D.families[0].id,a=D.kids[0];D.visits=[];
   for(const d of ['2026-10-27','2026-10-28','2026-11-03','2026-11-04'])D.visits.push({id:d,kid:a.id,in:+new Date(d+'T08:00'),out:+new Date(d+'T15:00')});
