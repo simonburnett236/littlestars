@@ -134,15 +134,16 @@ function duePill(b){const past=+(b.pastDue||0),coming=+(b.comingDue||0),bal=+(b.
  return `<span class="pill st-${b.status}" data-status>${ST[b.status]||b.status}</span>`}
 function amtHero(b){const past=+(b.pastDue||0),coming=+(b.comingDue||0),bal=+(b.balance||0),amt=+(b.amountDue!=null?b.amountDue:past);
  if(bal<=0.004)return `<div class="amt-block calm"><span class="lbl">Balance</span><div class="amt" data-total data-amountdue>${sgn(bal)}</div></div>`;
- if(past>0.004&&coming>0.004)return `<div class="split noprint"><div class="past"><small>Past due</small><b data-pastdue>${sgn(past)}</b></div><div class="soon"><small>Coming due</small><b data-comingdue>${sgn(coming)}</b><span class="when">${fmtD(b.due)}</span></div></div>
- <div class="amt-block mixed"><div><span class="lbl late-lbl">Past due</span><div class="amt late-amt" data-total data-amountdue>${sgn(amt)}</div></div><div><span class="lbl calm-lbl">Coming due</span><div class="amt calm-amt">${sgn(coming)}</div><div class="when">by ${fmtD(b.due)}</div></div></div>
- <div class="due-line">Combined on the bill: <b data-combined>${sgn(bal)}</b> — only <b class="late-amt">${money(past)}</b> is late</div>`;
- if(past>0.004){const since=(b.prevLines||[]).filter(l=>l.pastDue).map(l=>l.due).sort((a,c)=>a-c)[0]||b.due;return `<div class="amt-block late"><span class="lbl">Past due</span><div class="amt" data-total data-amountdue>${sgn(amt)}</div></div><div class="due-line late-line">Was due <b>${fmtD(since)}</b></div>`}
- return `<div class="amt-block calm"><span class="lbl">Not due yet</span><div class="amt" data-comingdue>${sgn(coming||bal)}</div></div><div class="due-line">Total due by <b data-due>${fmtD(b.due)}</b></div><span hidden data-total data-amountdue>${sgn(amt)}</span>`}
+ const since=(b.prevLines||[]).filter(l=>l.pastDue).map(l=>l.due).sort((a,c)=>a-c)[0]||b.due;
+ // Two separate cards: (1) Past due only, (2) Due by <date>. Never one combined "due" number.
+ const c1=past>0.004?`<div class="duecard pd-card late" data-pastcard><span class="chip red">⚠</span><span class="lbl">Past due</span><div class="amt" data-total data-amountdue data-pastdue>${sgn(amt)}</div><div class="when">was due ${fmtD(since)}</div></div>`
+  :`<div class="duecard pd-card clear" data-pastcard><span class="chip green">✓</span><span class="lbl">Past due</span><div class="amt" data-total data-amountdue data-pastdue>$0.00</div><div class="when">✓ Nothing past due</div></div>`;
+ const c2=`<div class="duecard cd-card" data-comingcard><span class="chip amber">📅</span><span class="lbl">Due by ${fmtD(b.due)}</span><div class="amt" data-comingdue>${sgn(coming)}</div><div class="when">${coming>0.004?'Not due yet':'Nothing coming due'}</div></div>`;
+ return c1+c2}
 function invHtml(b){if(b.kind==='statement')return stmtHtml(b);
  const past=+(b.pastDue||0),coming=+(b.comingDue||0),bal=+(b.balance||0);
  const mixed=past>0.004&&coming>0.004,over=past>0.004&&coming<=0.004&&bal>0.004;
- const totLabel=mixed||(past>0.004&&bal>0.004)?'Combined balance':`Total due by ${fmtD(b.due)}`;
+ const totLabel=mixed||(past>0.004&&bal>0.004)?'Combined balance (not all due)':'Charges incl. carried-in (before payments)';
  const totVal=mixed||past>0.004?bal:b.totalDue;
  const since=(b.prevLines||[]).filter(l=>l.pastDue).map(l=>l.due).sort((a,c)=>a-c)[0]||b.due;
  return `<div class="card invoice ${past>0.004&&bal>0.004?'overdue pd-alert':''}">${past>0.004&&bal>0.004?`<div class="pd-banner" data-pdbanner role="alert">⚠ PAST DUE ${money(past)} · was due ${fmtD(since)}</div>`:''}${headH(b,'Weekly invoice · '+esc(b.period))}
@@ -198,7 +199,9 @@ function moneyData(){const t=now(),d=new Date(t),m0=+new Date(d.getFullYear(),d.
  out.past.sort((a,b)=>a.due-b.due);out.coming.sort((a,b)=>a.due-b.due);out.paid.sort((a,b)=>b.date-a.date);
  out.tot={past:out.past.reduce((s,x)=>s+x.amt,0),coming:out.coming.reduce((s,x)=>s+x.amt,0),paidMonth:out.paid.filter(p=>p.date>=m0&&p.date<=t+864e5).reduce((s,p)=>s+p.amt,0)};return out}
 function moneyHtml(M){const row=(a,b,c,cls='')=>`<tr class="${cls}"><td>${a}</td><td>${b}</td><td class="r">${c}</td></tr>`;
- return `<div class="card money" data-money><div class="mtot"><div class="${M.tot.past>0.004?'late':''}"><small>Past due</small><b data-mpast>${money(M.tot.past)}</b></div><div><small>Coming due</small><b data-mcoming>${money(M.tot.coming)}</b></div><div><small>Paid this month</small><b data-mpaid>${money(M.tot.paidMonth)}</b></div></div>
+ return `<div class="card money" data-money><div class="duecard pd-card ${M.tot.past>0.004?'late':'clear'}"><span class="chip ${M.tot.past>0.004?'red':'green'}">${M.tot.past>0.004?'⚠':'✓'}</span><span class="lbl">Past due</span><div class="amt" data-mpast>${money(M.tot.past)}</div><div class="when">${M.tot.past>0.004?M.past.length+' week'+(M.past.length>1?'s':'')+' late':'✓ Nothing past due'}</div></div>
+ <div class="duecard cd-card"><span class="chip amber">📅</span><span class="lbl">Coming due</span><div class="amt" data-mcoming>${money(M.tot.coming)}</div><div class="when">${M.coming[0]?'next by '+fmtD(M.coming[0].due):'Nothing coming due'}</div></div>
+ <div class="duecard paid-card"><span class="chip green">💵</span><span class="lbl">Paid this month</span><div class="amt"><b data-mpaid>${money(M.tot.paidMonth)}</b></div></div>
  <h3 class="mh late">⚠ Past due</h3>${M.past.length?`<table data-mpastlist>${M.past.map(x=>row(`<b>${esc(x.fam)}</b>`,`Week of ${fmtD(x.mon)}<br><small>was due ${fmtD(x.due)}</small>`,money(x.amt),'late')).join('')}</table>`:'<p><small>Nothing past due 🎉</small></p>'}
  <h3 class="mh">📅 Coming due</h3>${M.coming.length?`<table data-mcominglist>${M.coming.map(x=>row(`<b>${esc(x.fam)}</b>`,`Week of ${fmtD(x.mon)}<br><small>due ${fmtD(x.due)}</small>`,money(x.amt))).join('')}</table>`:'<p><small>Nothing coming due</small></p>'}
  <h3 class="mh ok">✓ Paid</h3>${M.paid.length?`<table data-mpaidlist>${M.paid.map(x=>row(`<b>${esc(x.fam)}</b><br><small>${fmtD(x.date)}</small>`,x.weeks.length?'Covered '+x.weeks.map(w=>'week of '+fmtD(w)).join(', '):'Credit',money(x.amt))).join('')}</table>`:'<p><small>No payments yet</small></p>'}</div>`}

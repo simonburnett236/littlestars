@@ -153,3 +153,23 @@ main.enter{animation:enter .35s cubic-bezier(.2,.8,.2,1)}@keyframes enter{from{o
 .pd-box .pd-ic{width:56px;height:56px;margin:0 auto 6px;border-radius:50%;background:#d50032;color:#fff;font-size:30px;display:grid;place-items:center}.pd-box h2{color:#d50032;margin:4px 0 8px}.pd-box .btn{background:#d50032;color:#fff;margin-top:12px}
 .money .mtot{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.money .mtot>div{background:#ffffff90;border:1px solid #27304618;border-radius:14px;padding:10px;text-align:center}.money .mtot b{display:block;font-size:1.25rem}
 .money .mtot .late{background:#d50032;color:#fff}.money .mh{margin:16px 0 6px}.money .mh.late{color:#d50032}.money .mh.ok{color:#2e7d32}.money tr.late td{color:#b00028}.money td{padding:6px 0;vertical-align:top}
+.duecard{border-radius:18px;padding:14px 16px;margin:10px 0;text-align:center;border:1px solid #27304618;background:linear-gradient(145deg,#ffffffcc,#f3f0f8)}
+.duecard .lbl{font-weight:800;text-transform:uppercase;font-size:.8rem;letter-spacing:.6px}.duecard .amt{font-size:2rem;font-weight:900}.duecard .when{font-size:.9rem}
+.duecard.pd-card.clear{background:linear-gradient(145deg,#eef7f1,#e1f0e6);color:#2e6b4c}
+.duecard.pd-card.late{background:#d50032;color:#fff;border:0;box-shadow:0 6px 18px #d5003255}
+.duecard.cd-card{background:linear-gradient(145deg,#e6f4f2,#d6ece8);color:#1f5f58}
+.money .mtot{grid-template-columns:1fr}
+/* polish v1.0.5 */
+.duecard{position:relative;overflow:hidden;display:grid;grid-template-columns:auto 1fr;grid-template-areas:"chip lbl" "chip amt" "chip when";column-gap:14px;text-align:left;align-items:center;padding:16px 18px;border-radius:22px;box-shadow:0 1px 0 #fff inset,0 10px 24px #2730461a,0 2px 6px #2730460f}
+.duecard::after{content:"";position:absolute;right:-30px;top:-30px;width:120px;height:120px;border-radius:50%;background:radial-gradient(#ffffff66,transparent 70%);pointer-events:none}
+.duecard .chip{grid-area:chip;width:48px;height:48px;border-radius:16px;display:grid;place-items:center;font-size:22px;font-weight:900;color:#fff;box-shadow:0 6px 14px #0002,inset 0 1px 0 #fff6}
+.chip.red{background:linear-gradient(145deg,#ff4d6d,#c4002c)}.chip.teal{background:linear-gradient(145deg,#3fb9a8,#1f7f73)}.chip.green{background:linear-gradient(145deg,#6cc58f,#2e8a57)}
+.duecard .lbl{grid-area:lbl;opacity:.85}.duecard .amt{grid-area:amt;font-size:2.3rem;line-height:1.1;letter-spacing:-.5px}.duecard .amt b{font:inherit}.duecard .when{grid-area:when;opacity:.85}
+.duecard.pd-card.late{background:linear-gradient(145deg,#e8173f,#b00028)}.duecard.pd-card.late .chip{background:#ffffff33}
+.duecard.paid-card{background:linear-gradient(145deg,#f1f8f3,#e3f1e8);color:#2e6b4c}
+.money h3.mh{display:flex;align-items:center;gap:8px;font-size:1rem;text-transform:uppercase;letter-spacing:.6px;margin-top:20px}
+.money table{width:100%;border-collapse:separate;border-spacing:0 6px}.money td{background:#ffffffb0;padding:10px}.money td:first-child{border-radius:12px 0 0 12px}.money td:last-child{border-radius:0 12px 12px 0;font-weight:800;font-size:1.05rem}
+.money tr.late td{background:#fde8ec}
+.chip.amber{background:linear-gradient(145deg,#ffc94d,#e09a00)}
+.duecard.cd-card{background:linear-gradient(145deg,#fff8e1,#ffecb3);color:#7a5200}
+.pill.calm.st-upcoming{background:#fff3cd!important;color:#7a5200!important;border-color:#f0c24b!important}
