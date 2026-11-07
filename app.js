@@ -128,6 +128,7 @@ function duePill(b){const past=+(b.pastDue||0),coming=+(b.comingDue||0),bal=+(b.
  if(bal<=0.004)return `<span class="pill st-paid" data-status>${ST.paid}</span>`;
  if(past>0.004&&coming>0.004){const w=past%1?money(past):("$"+Math.round(past));return `<span class="pill warn" data-status>⚠ ${w} past due</span>`}
  if(past>0.004){const since=(b.prevLines||[]).filter(l=>l.pastDue).map(l=>l.due).sort((a,c)=>a-c)[0]||b.due;return `<span class="pill late st-overdue" data-status>⏰ Past due · since ${fmtD(since)}</span>`}
+ if(b.paid>0&&past<=0.004&&coming>0.004)return `<span class="pill calm st-upcoming" data-status>📅 Not due yet · ${fmtD(b.due)}</span>`;
  if(b.paid>0)return `<span class="pill st-partial" data-status>${ST.partial}</span>`;
  if(coming>0.004||b.status==='unpaid')return `<span class="pill calm st-upcoming" data-status>📅 Due ${fmtD(b.due)}</span>`;
  return `<span class="pill st-${b.status}" data-status>${ST[b.status]||b.status}</span>`}
@@ -143,7 +144,8 @@ function invHtml(b){if(b.kind==='statement')return stmtHtml(b);
  const mixed=past>0.004&&coming>0.004,over=past>0.004&&coming<=0.004&&bal>0.004;
  const totLabel=mixed||(past>0.004&&bal>0.004)?'Combined balance':`Total due by ${fmtD(b.due)}`;
  const totVal=mixed||past>0.004?bal:b.totalDue;
- return `<div class="card invoice ${over?'overdue':''}">${headH(b,'Weekly invoice · '+esc(b.period))}
+ const since=(b.prevLines||[]).filter(l=>l.pastDue).map(l=>l.due).sort((a,c)=>a-c)[0]||b.due;
+ return `<div class="card invoice ${past>0.004&&bal>0.004?'overdue pd-alert':''}">${past>0.004&&bal>0.004?`<div class="pd-banner" data-pdbanner role="alert">⚠ PAST DUE ${money(past)} · was due ${fmtD(since)}</div>`:''}${headH(b,'Weekly invoice · '+esc(b.period))}
  <p>${duePill(b)}${mixed||over?'':` <span class="due-inline">Due <b data-due>${fmtD(b.due)}</b></span>`}</p>
  <table>${rowsH(b.prevLines,'prev')}${b.prevLines.length?`<tr class="sep"><td colspan=2><small>This week</small></td></tr>`:''}${rowsH(b.items)||'<tr><td>No billable days</td><td class="r">$0.00</td></tr>'}${rowsH(b.adj,'adj')}
  ${b.override!=null?`<tr class="adj"><td>Week total set to (was ${money(b.sub)})</td><td class="r">${money(b.override)}</td></tr>`:''}
@@ -175,6 +177,31 @@ function lastMonth(){const n=new Date(now());return{y:n.getMonth()?n.getFullYear
 const monthDone=(y,m)=>now()>=+new Date(y,m+1,1);
 function genStatements(y,m){if(!monthDone(y,m)){toast(mname(y,m)+' is not finished yet');return 0}D.statements??={};let n=0;
  D.families.forEach(f=>{const k=f.id+'|'+mkey(y,m),old=D.statements[k];D.statements[k]={fam:f.id,month:mkey(y,m),at:Date.now(),version:(old?.version||0)+1,b:statement(f.id,y,m)};n++});save();return n}
+function pastDueFams(){const t=now();return D.families.map(f=>{const ws=ledger(f.id).filter(w=>w.mon<=t),w=ws[ws.length-1];if(!w||!(w.pastDue>0.004))return null;
+ const since=w.prevLines.filter(l=>l.pastDue).map(l=>l.due).concat(isPastDue(w.due)&&w._me.rem>0.004?[w.due]:[]).sort((a,c)=>a-c)[0];const keys=ws.filter(x=>x._me.rem>0.004&&isPastDue(x.due)).map(x=>x.key);return{id:f.id,name:f.name,amt:w.pastDue,since,keys}}).filter(Boolean)}
+function pastDueStrip(){const L=pastDueFams();if(!L.length)return '';const tot=L.reduce((s,x)=>s+x.amt,0);
+ return `<div class="pd-strip" data-pdstrip role="alert"><div class="pd-head">⚠ PAST DUE · ${money(tot)}</div>${L.map(x=>`<div class="pd-row" data-pdfam="${x.id}"><b>${esc(x.name)}</b><span>${money(x.amt)}${x.since?' · was due '+fmtD(x.since):''}</span></div>`).join('')}</div>`}
+// One-time in-app popup when a family+week first becomes past due. Seen keys persist in localStorage; never repeats. No system notifications.
+const PDSEEN='littlestars.pdseen';const pdSeen=()=>{try{return JSON.parse(localStorage.getItem(PDSEEN)||'[]')}catch(e){return[]}};
+function pdPopupNew(){const seen=new Set(pdSeen());return pastDueFams().map(f=>({...f,fresh:f.keys.filter(k=>!seen.has(k))})).filter(f=>f.fresh.length)}
+function pdPopup(){if(document.querySelector('.pd-modal'))return false;const L=pdPopupNew();if(!L.length)return false;
+ const m=document.createElement('div');m.className='pd-modal';m.setAttribute('role','alertdialog');m.innerHTML=`<div class="pd-box"><div class="pd-ic">⚠</div><h2>Payment now past due</h2>${L.map(x=>`<p><b>${esc(x.name)}</b> · ${money(x.amt)}${x.since?' · was due '+fmtD(x.since):''}</p>`).join('')}<small>You'll only see this once. The red banner stays on the bill until it's paid.</small><button class="btn" data-pdok>Got it</button></div>`;
+ document.body.appendChild(m);m.querySelector('[data-pdok]').onclick=()=>{const s=new Set(pdSeen());L.forEach(x=>x.fresh.forEach(k=>s.add(k)));try{localStorage.setItem(PDSEEN,JSON.stringify([...s]))}catch(e){}m.remove()};return true}
+// Money panel: all families. Past due / coming due come from FIFO-open weeks; paid lists each payment once with the week(s) it covered.
+function moneyData(){const t=now(),d=new Date(t),m0=+new Date(d.getFullYear(),d.getMonth(),1),out={past:[],coming:[],paid:[]};
+ D.families.forEach(f=>{const ws=ledger(f.id),cur=ws.filter(w=>w.mon<=t);const opn={};ws.forEach(w=>opn[w.key]=w);
+  // replay FIFO to know which week each payment covered
+  const rem=ws.map(w=>({w,rem:w.charges}));ws.forEach((w,i)=>w.pays.forEach(p=>{let a=p.amt;const cov=[];for(const r of rem.slice(0,i+1)){if(a<=0.004)break;const x=Math.min(Math.max(r.rem,0),a);if(x>0.004){r.rem-=x;a-=x;cov.push(r.w)}}
+   out.paid.push({fam:f.name,date:p.t||w.mon,amt:p.amt,weeks:cov.map(c=>c.mon),credit:a>0.004?a:0})}));
+  const last=cur[cur.length-1];if(!last)return;
+  cur.forEach(w=>{const r=w._me.rem;if(r<=0.004)return;(isPastDue(w.due)?out.past:out.coming).push({fam:f.name,mon:w.mon,amt:r,due:w.due})})});
+ out.past.sort((a,b)=>a.due-b.due);out.coming.sort((a,b)=>a.due-b.due);out.paid.sort((a,b)=>b.date-a.date);
+ out.tot={past:out.past.reduce((s,x)=>s+x.amt,0),coming:out.coming.reduce((s,x)=>s+x.amt,0),paidMonth:out.paid.filter(p=>p.date>=m0&&p.date<=t+864e5).reduce((s,p)=>s+p.amt,0)};return out}
+function moneyHtml(M){const row=(a,b,c,cls='')=>`<tr class="${cls}"><td>${a}</td><td>${b}</td><td class="r">${c}</td></tr>`;
+ return `<div class="card money" data-money><div class="mtot"><div class="${M.tot.past>0.004?'late':''}"><small>Past due</small><b data-mpast>${money(M.tot.past)}</b></div><div><small>Coming due</small><b data-mcoming>${money(M.tot.coming)}</b></div><div><small>Paid this month</small><b data-mpaid>${money(M.tot.paidMonth)}</b></div></div>
+ <h3 class="mh late">⚠ Past due</h3>${M.past.length?`<table data-mpastlist>${M.past.map(x=>row(`<b>${esc(x.fam)}</b>`,`Week of ${fmtD(x.mon)}<br><small>was due ${fmtD(x.due)}</small>`,money(x.amt),'late')).join('')}</table>`:'<p><small>Nothing past due 🎉</small></p>'}
+ <h3 class="mh">📅 Coming due</h3>${M.coming.length?`<table data-mcominglist>${M.coming.map(x=>row(`<b>${esc(x.fam)}</b>`,`Week of ${fmtD(x.mon)}<br><small>due ${fmtD(x.due)}</small>`,money(x.amt))).join('')}</table>`:'<p><small>Nothing coming due</small></p>'}
+ <h3 class="mh ok">✓ Paid</h3>${M.paid.length?`<table data-mpaidlist>${M.paid.map(x=>row(`<b>${esc(x.fam)}</b><br><small>${fmtD(x.date)}</small>`,x.weeks.length?'Covered '+x.weeks.map(w=>'week of '+fmtD(w)).join(', '):'Credit',money(x.amt))).join('')}</table>`:'<p><small>No payments yet</small></p>'}</div>`}
 function stmtBanner(){const {y,m}=lastMonth();if(!D.families.length)return '';const missing=D.families.filter(f=>!D.statements?.[f.id+'|'+mkey(y,m)]);if(!missing.length)return '';
  return `<div class="card banner-ready noprint" data-ready><b>📄 ${new Date(y,m,1).toLocaleString('en-US',{month:'long'})} statements ready</b><div><small>${missing.length} famil${missing.length>1?'ies':'y'} not generated yet</small></div><button class="btn" id="genst">Generate statements</button></div>`}
 function invFile(b){let css='';for(const sh of document.styleSheets){try{for(const r of sh.cssRules)css+=r.cssText+'\n'}catch(e){}}
@@ -188,7 +215,7 @@ function render(){document.body.className='theme-'+D.settings.theme;$('#title').
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));(VIEWS[tab]||VIEWS.here)();if(lastTab!==tab){V.classList.remove('enter');void V.offsetWidth;V.classList.add('enter');lastTab=tab}countUp()}
 const VIEWS={
 here(){const inN=D.kids.filter(k=>openVisit(k.id)).length,schN=D.kids.filter(k=>locOf(openVisit(k.id))==='school'&&openVisit(k.id)).length;
- V.innerHTML=stmtBanner()+`<div class="banner"><div class="card"><big>${inN}</big>here now</div><div class="card"><big>${schN}</big>at school</div><div class="card"><big>${D.kids.length}</big>kids</div></div>`+
+ setTimeout(pdPopup,0);V.innerHTML=pastDueStrip()+stmtBanner()+`<div class="banner"><div class="card"><big>${inN}</big>here now</div><div class="card"><big>${schN}</big>at school</div><div class="card"><big>${D.kids.length}</big>kids</div></div>`+
  (D.kids.length?`<div class="grid">${D.kids.map(k=>{const o=openVisit(k.id);return `<div class="kid ${o?'in':''}" data-kid="${k.id}">${avHtml(k)}<b>${esc(k.name)}</b>${o?`<span class="loc ${locOf(o)}" data-loc>${locOf(o)==='school'?'🏫 At School':'🏠 At Home'}</span>`:''}
  <div class="timer" data-start="${o?o.in:''}">${o?dur(Date.now()-o.in):'—'}</div><button class="btn ${o?'out':''}" data-toggle="${k.id}">${o?'Check out 👋':'Check in ✨'}</button>${o?`<button class="btn ghost sm editv" data-editv="${o.id}">✏️ Edit visit</button>`:''}${o?`<div class="seg locseg"><button data-setloc="home" data-k="${k.id}" class="${locOf(o)==='home'?'on':''}">🏠 Home</button><button data-setloc="school" data-k="${k.id}" class="${locOf(o)==='school'?'on':''}">🏫 School</button></div>`:''}</div>`}).join('')}</div>`
  :`<div class="empty card"><svg viewBox="0 0 200 120"><use href="#empty"/></svg><p>No kids yet! Add your first little star.</p><button class="btn" onclick="tab='kids';render();editKid()">➕ Add a kid</button></div>`);
@@ -206,7 +233,8 @@ history(){const now=new Date();let from,to;if(hmode==='day'){from=new Date(now);
  Object.entries(days).map(([d,l])=>`<div class="card"><b>${new Date(d+'T12:00').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</b><table>${l.map(v=>`<tr class="vrow" data-ev="${v.id}"><td>${esc(kid(v.kid)?.name||'?')} <small class="noprint">✏️</small></td><td>${new Date(v.in).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}–${v.out?new Date(v.out).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'now'}</td><td class="r">${hm(totMs(v)-schoolMs(v))}${schoolMs(v)?`<br><small>🏫 ${hm(schoolMs(v))}</small>`:''}</td></tr>${(v.loc||[]).map(e=>`<tr class="locrow"><td colspan="3"><small>${new Date(e.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})} · ${e.at==='school'?'🏫 Went to school':'🏠 Back at home'}</small></td></tr>`).join('')}`).join('')}</table></div>`).join('');
  V.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{hmode=b.dataset.m;render()});V.querySelectorAll('[data-ev]').forEach(r=>r.onclick=()=>editVisit(r.dataset.ev))},
 bills(){const y=bm.getFullYear(),m=bm.getMonth();
- V.innerHTML=stmtBanner()+`<div class="seg noprint">${['week','month'].map(x=>`<button data-bv="${x}" class="${bview===x?'on':''}">${x==='week'?'Weekly bills':'Monthly statement'}</button>`).join('')}</div>
+ if(bview==='money'){V.innerHTML=`<div class="seg noprint">${['week','month','money'].map(x=>`<button data-bv="${x}" class="${bview===x?'on':''}">${{week:'Weekly bills',month:'Monthly statement',money:'💰 Money'}[x]}</button>`).join('')}</div>`+moneyHtml(moneyData());V.querySelectorAll('[data-bv]').forEach(b=>b.onclick=()=>{bview=b.dataset.bv;render()});return}
+ V.innerHTML=stmtBanner()+`<div class="seg noprint">${['week','month','money'].map(x=>`<button data-bv="${x}" class="${bview===x?'on':''}">${{week:'Weekly bills',month:'Monthly statement',money:'💰 Money'}[x]}</button>`).join('')}</div>
  <div class="row noprint"><button class="btn ghost" id="pm">◀</button><h2 style="flex:3;text-align:center">${bm.toLocaleString('en-US',{month:'long',year:'numeric'})}</h2><button class="btn ghost" id="nm">▶</button></div>`+
  D.families.map(f=>{const btns=(k,extra='')=>`<div class="row noprint" data-key="${k}" style="margin:-4px 0 16px">${extra}<button class="btn" data-a="text">💬 Text invoice</button><button class="btn" data-a="link">🔗 Share link</button><button class="btn ghost" data-a="smslink">📱 Text link</button><button class="btn ghost" data-a="print">🖨️ Print / PDF</button></div>`;
   if(bview==='month'){const sk=f.id+'|'+mkey(y,m),saved=D.statements?.[sk],past=Object.values(D.statements||{}).filter(x=>x.fam===f.id).sort((a,b)=>a.month<b.month?1:-1);
@@ -328,4 +356,4 @@ addEventListener('hashchange',()=>{if(!invoiceView())location.reload()});
 ready.then(()=>{if(!invoiceView())render()});
 addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 if(!NATIVE&&'serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
-window.__ls={D:()=>D,ssRows,famMax,unionMs,sitIv,schIv,editVisit,genStatements,lastMonth,setLoc,schoolMs,weekCalc,monthWeeks,weekBill,ledger,statement,rateAt,editWeek,invText,invLink,invHtml,b64d,setNow,now,save:()=>save(),Store,ready,render};
+window.__ls={D:()=>D,moneyData,moneyHtml,pdPopup,pdPopupNew,pastDueStrip,pastDueFams,ssRows,famMax,unionMs,sitIv,schIv,editVisit,genStatements,lastMonth,setLoc,schoolMs,weekCalc,monthWeeks,weekBill,ledger,statement,rateAt,editWeek,invText,invLink,invHtml,b64d,setNow,now,save:()=>save(),Store,ready,render};
