@@ -210,3 +210,7 @@ main.enter{animation:enter .35s cubic-bezier(.2,.8,.2,1)}@keyframes enter{from{o
 
 .adjlist{display:block;margin:0 0 10px}
 .adjlist small{display:block}
+/* v1.0.9 Set balances */
+.pd-strip .pd-next{display:flex;justify-content:space-between;gap:8px;margin-top:6px;padding:8px 10px;border-radius:12px;background:linear-gradient(145deg,#fff8e1,#ffecb3);color:#7a5200;font-size:.88rem;font-weight:700}
+.chk{display:flex;align-items:center;gap:8px;font-weight:600;margin:6px 0}.chk input{width:auto;margin:0}
+.sheet .note{margin:-4px 2px 8px;font-size:.85rem;color:#4a5688;font-weight:700}
