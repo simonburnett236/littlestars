@@ -193,3 +193,20 @@ main.enter{animation:enter .35s cubic-bezier(.2,.8,.2,1)}@keyframes enter{from{o
 .famhd.allin{background:linear-gradient(145deg,#6cc58f,#2e8a57)}.famhd.some{background:linear-gradient(145deg,#ffc94d,#e09a00);color:#4a3200}
 .famhd .ct{margin-left:auto;font-size:.8rem;font-weight:700;background:#ffffff33;border-radius:99px;padding:4px 10px}
 .note{font-size:.8rem;color:#556;margin:-6px 4px 12px}
+
+/* Adjust Bill: past-due / current buckets + type picker */
+.adjcards{display:grid;gap:8px;margin:8px 0 12px}
+.adjsec{background:#ffffffcc;border:1px solid #ffffff;border-radius:20px;padding:12px 12px 14px;margin:0 0 12px;box-shadow:0 1px 0 #fff inset,0 6px 16px #27304612}
+.adjsec h3{margin:0 0 8px}
+.adjline{padding:6px 0;border-bottom:1px solid #27304610}
+.sheet .hint,.adjsec .hint{font-size:.8rem;color:#556;margin:0 0 10px;line-height:1.35}
+.sheet .period{margin:0 0 6px}
+.calchip{width:30px;height:30px;border-radius:8px;background:#fff;color:#7a5200;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;overflow:hidden;box-shadow:0 2px 6px #0002;line-height:1}
+.calchip b{display:block;width:100%;background:linear-gradient(180deg,#ff5a5a,#d03333);color:#fff;font-size:7px;letter-spacing:.3px;padding:1px 0;text-align:center;font-weight:800}
+.calchip span{font-size:13px;font-weight:800;padding-top:1px}
+.theme-pro .adjsec{background:#ffffffd8}
+#a_type{flex-wrap:wrap}
+#a_type button{font-size:.78rem;padding:9px 8px}
+
+.adjlist{display:block;margin:0 0 10px}
+.adjlist small{display:block}

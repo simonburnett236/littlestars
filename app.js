@@ -50,18 +50,31 @@ function migrate(){const S=D.settings;if(!S.rates?.length){const d=DEF.settings.
 const pick=(list,day)=>[...(list||[])].sort((a,b)=>a.from<b.from?-1:1).filter(r=>r.from<=day).pop();
 function rateAt(famId,mon){const day=dkey(mon),S=D.settings,g={...(pick(S.rates,day)||[...S.rates].sort((a,b)=>a.from<b.from?-1:1)[0])},fo=pick(fam(famId).rates,day)||{};
  RKEYS.forEach(k=>{if(fo[k]!==undefined&&fo[k]!==null&&fo[k]!=='')g[k]=fo[k]});return g}
+const cents=n=>Math.round((+n||0)*100)/100,dailyOf=weekly=>cents((+weekly||0)/4);
 function weekCalc(famId,mon){const r=rateAt(famId,mon),end=addD(mon,7),kids=D.kids.filter(k=>k.family===famId);
- const kl=kids.map(k=>{const vs=D.visits.filter(v=>v.kid===k.id&&v.in>=+mon&&v.in<end);
-  return{name:k.name,...dayMs(vs),ms:vs.reduce((s,v)=>s+totMs(v)-schoolMs(v),0),sms:vs.reduce((s,v)=>s+schoolMs(v),0),mt:vs.some(v=>{const d=new Date(v.in).getDay();return d>=1&&d<=4}),fr:vs.some(v=>new Date(v.in).getDay()===5)}});
+ const kl=kids.map(k=>{const vs=D.visits.filter(v=>v.kid===k.id&&v.in>=+mon&&v.in<end),mtSet=new Set();let fr=false;
+  vs.forEach(v=>{const d=new Date(v.in).getDay();if(d>=1&&d<=4)mtSet.add(dkey(v.in));if(d===5)fr=true});
+  return{name:k.name,...dayMs(vs),ms:vs.reduce((s,v)=>s+totMs(v)-schoolMs(v),0),sms:vs.reduce((s,v)=>s+schoolMs(v),0),mt:mtSet.size>0,fr,mtDays:mtSet.size,mtSet:[...mtSet]}});
+ const famSet=new Set();kl.forEach(k=>k.mtSet.forEach(d=>famSet.add(d)));
+ const mtDays=r.perFamily?famSet.size:kl.reduce((s,k)=>s+k.mtDays,0);
  const mt=r.perFamily?(kl.some(k=>k.mt)?1:0):kl.filter(k=>k.mt).length,fr=r.perFamily?(kl.some(k=>k.fr)?1:0):kl.filter(k=>k.fr).length;
- return{mon:+mon,mt,fr,r,kl,nk:Math.max(1,kids.length)}}
+ return{mon:+mon,mt,fr,r,kl,nk:Math.max(1,kids.length),mtDays,famDays:famSet.size,daily:dailyOf(r.weekly)}}
 const dueOf=(mon,r)=>addD(mon,7+((+r.dueDay+6)%7));
 function mondaysOf(y,m){const out=[];for(let d=new Date(y,m,1);d.getMonth()===m;d.setDate(d.getDate()+1))if(d.getDay()===1)out.push(new Date(d));return out}
-function monthWeeksRaw(famId,y,m){let used=0;return mondaysOf(y,m).map(mon=>{const w=weekCalc(famId,mon),r=w.r,full=w.mt*+r.weekly;
- const capLeft=+r.cap>0?Math.max(0,+r.cap*(r.perFamily?1:w.nk)-used):Infinity,wk=Math.min(full,capLeft);used+=wk;
- const it=[];if(w.mt)it.push({label:`Weekly care Mon–Thu${r.perFamily?'':' ('+w.mt+' kid'+(w.mt>1?'s':'')+')'} ${w.mt}×${money(+r.weekly)}${wk<full?' – capped at '+money(+r.cap)+'/mo':''}`,amt:wk});
- if(w.fr)it.push({label:`Friday fee ${fmtD(addD(w.mon,4))}${r.perFamily?'':' ('+w.fr+' kid'+(w.fr>1?'s':'')+')'} ${w.fr}×${money(+r.friday)}`,amt:w.fr*+r.friday});
- const key=famId+'|'+dkey(mon),X=D.weeks?.[key]||{},adj=(X.adj||[]).map(a=>({label:a.desc||(a.amt<0?'Credit':'Extra charge'),amt:+a.amt}));
+function careAmt(w){const r=w.r,d=dailyOf(r.weekly);
+ if(r.perFamily){const days=w.famDays||0;return{days,daily:d,raw:cents(Math.min(days*d,+r.weekly||0))}}
+ const raw=cents(w.kl.reduce((s,k)=>s+Math.min((k.mtDays||0)*d,+r.weekly||0),0));
+ return{days:w.mtDays||0,daily:d,raw}}
+function adjLabel(a){const t=a.type||'extra',d=(a.desc||'').trim();
+ if(t==='current')return d&&d.toLowerCase()!=='balance adjustment'?`Balance adjustment · ${d}`:'Balance adjustment';
+ if(t==='pastDue')return d?(/^(adjustment|past-due)\b/i.test(d)?d:`Adjustment · ${d}`):'Adjustment';
+ return d||(+a.amt<0?'Credit':'Extra charge')}
+function mapAdj(list){return (list||[]).map(a=>({...a,label:adjLabel(a),amt:+a.amt,type:a.type||'extra'}))}
+function monthWeeksRaw(famId,y,m){let used=0;return mondaysOf(y,m).map(mon=>{const w=weekCalc(famId,mon),r=w.r,ca=careAmt(w),full=ca.raw;
+ const capLeft=+r.cap>0?Math.max(0,+r.cap*(r.perFamily?1:w.nk)-used):Infinity,wk=cents(Math.min(full,capLeft));used=cents(used+wk);
+ const it=[];if(ca.days>0||wk>0.004)it.push({label:`Weekly care Mon–Thu${r.perFamily?'':' ('+w.mt+' kid'+(w.mt>1?'s':'')+')'} ${ca.days} day${ca.days===1?'':'s'} × ${money(ca.daily)}${wk<full-0.004?' – capped at '+money(+r.cap)+'/mo':''}`,amt:wk});
+ if(w.fr)it.push({label:`Friday fee ${fmtD(addD(w.mon,4))}${r.perFamily?'':' ('+w.fr+' kid'+(w.fr>1?'s':'')+')'} ${w.fr}×${money(+r.friday)}`,amt:cents(w.fr*+r.friday)});
+ const key=famId+'|'+dkey(mon),X=D.weeks?.[key]||{},adj=mapAdj(X.adj);
  const sub=it.reduce((s,i)=>s+i.amt,0)+adj.reduce((s,i)=>s+i.amt,0),charges=X.override!=null&&X.override!==''?+X.override:sub;
  return{...w,key,due:dueOf(mon,r),items:it,adj,override:X.override!=null&&X.override!==''?+X.override:null,sub,charges,pays:(X.pay||[]).map(p=>({...p,amt:+p.amt}))}})}
 // Ledger over all time with FIFO payment allocation (oldest balance first); unpaid amounts carry into later weeks.
@@ -72,13 +85,13 @@ function ledger(famId){const ks=D.kids.filter(k=>k.family===famId).map(k=>k.id),
  for(;d<=last||(d.getFullYear()===last.getFullYear()&&d.getMonth()===last.getMonth());d=new Date(d.getFullYear(),d.getMonth()+1,1)){
   for(const w of monthWeeksRaw(famId,d.getFullYear(),d.getMonth())){
    const prevOpen=open.filter(o=>o.rem>0.004).map(o=>({o,amt:o.rem}));
-   w.prev=prevOpen.reduce((s,l)=>s+l.amt,0);const me={key:w.key,mon:w.mon,due:w.due,charges:w.charges,rem:w.charges};open.push(me);
+   w.prev=prevOpen.reduce((s,l)=>s+l.amt,0);const me={key:w.key,mon:w.mon,due:w.due,charges:w.charges,rem:w.charges,adj:w.adj||[]};open.push(me);
    let extra=0;for(const p of w.pays){let a=p.amt;p.covers=[];p.alloc=[];for(const o of open){if(a<=0)break;const t=Math.min(Math.max(o.rem,0),a);if(t>0.004){p.covers.push(o.mon);p.alloc.push({mon:o.mon,amt:Math.round(t*100)/100})}o.rem-=t;a-=t}p.credit=a>0.004?a:0;extra+=a}
    if(extra>0)open.push({key:w.key+'#credit',mon:w.mon,due:w.due,charges:-extra,rem:-extra});// overpayment -> credit
    // net credits against later charges
    const cr=open.filter(o=>o.rem<0);for(const c of cr){for(const o of open){if(c.rem>=0)break;if(o.rem>0){const t=Math.min(o.rem,-c.rem);o.rem-=t;c.rem+=t}}}
    // Label previous weeks by what is left AFTER this week's payments (FIFO), so a week this card's payments cleared reads 'paid', not 'past due'.
-   w.prevLines=prevOpen.map(({o,amt})=>{const left=Math.max(0,o.rem),cleared=left<=0.004,late=!cleared&&isPastDue(o.due);const label=cleared?`Week of ${fmtD(o.mon)} · paid ✓`:late?`Past due · week of ${fmtD(o.mon)} (was due ${fmtD(o.due)})`:`Week of ${fmtD(o.mon)} · due by ${fmtD(o.due)}`;return{label,amt:cleared?0:left,before:amt,left,paidOff:cleared,mon:o.mon,due:o.due,pastDue:late}});
+   w.prevLines=prevOpen.map(({o,amt})=>{const left=Math.max(0,o.rem),cleared=left<=0.004,late=!cleared&&isPastDue(o.due);const ads=mapAdj((o.adj||[]).filter(a=>a.type==='pastDue'||a.type==='current'));const peel=ads.reduce((s,a)=>s+a.amt,0);const label=cleared?`Week of ${fmtD(o.mon)} · paid ✓`:late?`Past due · week of ${fmtD(o.mon)} (was due ${fmtD(o.due)})`:`Week of ${fmtD(o.mon)} · due by ${fmtD(o.due)}`;return{label,amt:cleared?0:left,lineAmt:cents((cleared?0:left)-peel),before:amt,left,paidOff:cleared,mon:o.mon,due:o.due,pastDue:late,adj:ads,key:o.key}});
    w.totalDue=w.prev+w.charges;w.paid=w.pays.reduce((s,p)=>s+p.amt,0);w.balance=open.reduce((s,o)=>s+o.rem,0);
    // Amount due = past-due remaining ONLY (never inflate with not-yet-due / coming-due)
    w.pastDue=open.reduce((s,o)=>s+(o.rem>0.004&&isPastDue(o.due)?o.rem:0),0);
@@ -111,10 +124,10 @@ const sgn=a=>a<0?'−'+money(-a):money(a);
 function invText(b){const L=[];L.push(`⭐ ${b.biz} – ${b.kind==='statement'?'Monthly Statement':'Weekly Invoice'}`,`${b.family} family · ${b.period}`);
  if(b.kind==='statement'){L.push(`${fmtD(b.from)} – ${fmtD(b.to)}`,'',`Past due from earlier: ${sgn((b.prevLines||[]).filter(l=>l.pastDue).reduce((a,l)=>a+l.amt,0))}`,`New charges: ${sgn(b.charges)}`,`Payments: −${money(b.paid)}`,`OWED NOW (past due only): ${sgn((b.pastDue||0)>0.004?b.pastDue:Math.min(0,b.balance))}`);
   groupsOf(b).forEach(g=>L.push(`Due by ${fmtD(g.due)} (not due yet): ${sgn(g.amt)}`));L.push('');
-  b.prevLines.forEach(l=>L.push(`${l.label}: ${sgn(l.amt)}`));
+  prevText(b.prevLines).forEach(t=>L.push(t));
   b.weeks.forEach(w=>{L.push(`${w.period} (due ${fmtD(w.due)}) – ${ST[w.status]}`);w.items.concat(w.adj).forEach(i=>L.push(`  ${i.label}: ${sgn(i.amt)}`));if(w.override!=null)L.push(`  Week total set to ${money(w.override)} (was ${money(w.sub)})`);L.push(`  Week charges: ${sgn(w.charges)}`)});
   if(b.pays.length){L.push('','Payments received:');b.pays.forEach(p=>L.push(`  ${fmtD(p.t)}: ${money(p.amt)}${p.note?' – '+p.note:''}${p.covers?.length?' – covered '+covTxt(p):''}`))}}
- else{L.push(`Due: ${fmtD(b.due)} – ${(b.pastDue||0)>0.004?'⚠ Past due':(b.comingDue||0)>0.004?'📅 Not due yet':ST[b.status]}`,'');b.prevLines.forEach(l=>L.push(`${l.label}: ${sgn(l.amt)}`));
+ else{L.push(`Due: ${fmtD(b.due)} – ${(b.pastDue||0)>0.004?'⚠ Past due':(b.comingDue||0)>0.004?'📅 Not due yet':ST[b.status]}`,'');prevText(b.prevLines).forEach(t=>L.push(t));
   b.items.concat(b.adj).forEach(i=>L.push(`${i.label}: ${sgn(i.amt)}`));if(b.override!=null)L.push(`This week's total set to ${money(b.override)} (was ${money(b.sub)})`);
   L.push(`This week's charges: ${sgn(b.charges)}`);
   b.pays.forEach(p=>L.push(`Paid ${fmtD(p.t)}${p.note?' ('+p.note+')':''}: −${money(p.amt)}${p.covers?.length?' – covered '+covTxt(p):''}`));
@@ -129,6 +142,9 @@ async function share(o){if(NATIVE){NATIVE.shareText(o.title||'Little Stars',o.ur
 const isMobile=/Android|iPhone|iPad/i.test(navigator.userAgent);
 function sms(f,body){if(NATIVE&&f.phone){NATIVE.openUrl(`sms:${f.phone.replace(/[^\d+]/g,'')}?body=${encodeURIComponent(body)}`);return}if(isMobile&&f.phone){location.href=`sms:${f.phone.replace(/[^\d+]/g,'')}?&body=${encodeURIComponent(body)}`}else share({title:'Invoice',text:body})}
 const rowsH=(list,cls='')=>list.map(i=>`<tr class="${cls}${i.amt<0?' credit':''}"><td>${esc(i.label)}</td><td class="r">${sgn(i.amt)}</td></tr>`).join('');
+const prevH=(list,cls='prev')=>(list||[]).map(l=>{const ads=l.adj||[];const head=ads.length&&l.lineAmt!=null?l.lineAmt:l.amt;return `<tr class="${cls}"><td>${esc(l.label)}</td><td class="r">${sgn(head)}</td></tr>`+(ads.length?rowsH(ads,'adj'):'')}).join('');
+const prevText=list=>{const L=[];(list||[]).forEach(l=>{const ads=l.adj||[];if(ads.length){L.push(`${l.label}: ${sgn(l.lineAmt!=null?l.lineAmt:l.amt)}`);ads.forEach(a=>L.push(`${a.label}: ${sgn(a.amt)}`))}else L.push(`${l.label}: ${sgn(l.amt)}`)});return L};
+
 function hoursH(b){return `<div class="sscard"><b>⏱️ Hours · 🏠 Sitter vs 🏫 School</b><table data-ss><tr><th>Kid</th><th class="r">🏠 Sitter</th><th class="r">🏫 School</th></tr>${b.kids.map(k=>`<tr><td>${esc(k.name)}</td><td class="r">${k.hrs} hrs</td><td class="r">${k.school||0} hrs</td></tr>`).join('')}<tr><th>Family total (longest kid each day)</th><th class="r" data-hrs>${b.totalHrs} hrs</th><th class="r" data-school>${b.schoolHrs||0} hrs</th></tr></table><small>Hours watched = sitter time only. Family total = the longest any one kid stayed each day, added up; siblings are not added together.</small></div>`}
 const headH=(b,sub)=>`<div class="row inv-head"><svg style="flex:0 0 52px;height:52px"><use href="#star"/></svg><div style="flex:4"><h2 style="margin:0">${esc(b.biz)}</h2><div>${sub}</div></div></div><p><b>${esc(b.family)} family</b>${b.parent?' · '+esc(b.parent):''}</p>`;
 const nextDueOf=b=>[...(b.prevLines||[]).filter(l=>!l.pastDue&&l.amt>0.004).map(l=>l.due),...((b.weekRem??b.charges)>0.004?[b.due]:[])].sort((a,c)=>a-c)[0]||b.due;
@@ -154,7 +170,7 @@ function invHtml(b){if(b.kind==='statement')return stmtHtml(b);
  const since=(b.prevLines||[]).filter(l=>l.pastDue).map(l=>l.due).sort((a,c)=>a-c)[0]||b.due;
  return `<div class="card invoice ${past>0.004&&bal>0.004?'overdue pd-alert':''}">${past>0.004&&bal>0.004?`<div class="pd-banner" data-pdbanner role="alert">⚠ PAST DUE ${money(past)} · was due ${fmtD(since)}</div>`:''}${headH(b,'Weekly invoice · '+esc(b.period))}
  <p>${duePill(b)}${mixed||over?'':` <span class="due-inline">Due <b data-due>${fmtD(b.due)}</b></span>`}</p>
- <table>${rowsH(b.prevLines,'prev')}${b.prevLines.length?`<tr class="sep"><td colspan=2><small>This week</small></td></tr>`:''}${rowsH(b.items)||'<tr><td>No billable days</td><td class="r">$0.00</td></tr>'}${rowsH(b.adj,'adj')}
+ <table>${prevH(b.prevLines,'prev')}${b.prevLines.length?`<tr class="sep"><td colspan=2><small>This week</small></td></tr>`:''}${rowsH(b.items)||'<tr><td>No billable days</td><td class="r">$0.00</td></tr>'}${rowsH(b.adj,'adj')}
  ${b.override!=null?`<tr class="adj"><td>Week total set to (was ${money(b.sub)})</td><td class="r">${money(b.override)}</td></tr>`:''}
  <tr><td><b>This week's charges</b></td><td class="r" data-charges><b>${sgn(b.charges)}</b></td></tr>
  ${b.pays.map(p=>`<tr class="pay"><td>Paid ${fmtD(p.t)}${p.note?' · '+esc(p.note):''}${p.covers?.length?` <small data-covers>— covered ${covTxt(p)}</small>`:''}</td><td class="r">−${money(p.amt)}</td></tr>`).join('')}
@@ -166,7 +182,7 @@ function stmtHtml(b){const past=+(b.amountDue!=null?b.amountDue:(b.pastDue||0)),
  const dueLbl='Owed now';
  return `<div class="card invoice statement">${headH(b,'Monthly statement · '+fmtD(b.from)+' – '+fmtD(b.to))}
  <div class="sumgrid"><div><small>Past due from earlier</small><b data-prev>${sgn((b.prevLines||[]).filter(l=>l.pastDue).reduce((a,l)=>a+l.amt,0))}</b></div><div><small>New charges</small><b data-newch>${sgn(b.charges)}</b></div><div><small>Payments</small><b data-pays>−${money(b.paid)}</b></div><div class="hl ${past>0.004?'hl-late':coming>0.004?'hl-calm':''}"><small>${dueLbl}</small><b data-total data-amountdue>${sgn(dueAmt)}</b>${past<=0.004?`<small>✓ nothing past due</small>`:`<small>past due</small>`}</div>${groupsOf(b).map(g=>`<div class="hl-amber" data-duegroup><small>📅 Due by ${fmtD(g.due)}</small><b data-comingdue>${sgn(g.amt)}</b><small>not due yet</small></div>`).join('')}</div>
- ${b.prevLines.length?`<h3>Earlier weeks</h3><table>${rowsH(b.prevLines,'prev')}</table>`:''}
+ ${b.prevLines.length?`<h3>Earlier weeks</h3><table>${prevH(b.prevLines,'prev')}</table>`:''}
  <h3>Weekly charges</h3>${b.weeks.map(w=>`<table class="wk"><tr class="sep"><th>${esc(w.period)} <small>· due ${fmtD(w.due)} · ${w.rem<=0.004&&w.charges>0?'✓ Paid':w.rem>0.004&&isPastDue(w.due)?'⚠ Past due':w.charges>0?'📅 Not due yet':'—'}</small></th><th></th></tr>${rowsH(w.items)}${rowsH(w.adj,'adj')}${w.override!=null?`<tr class="adj"><td>Week total set to (was ${money(w.sub)})</td><td class="r">${money(w.override)}</td></tr>`:''}<tr><td><b>Week charges</b></td><td class="r"><b>${sgn(w.charges)}</b></td></tr></table>`).join('')}
  <h3>Payments received</h3><table>${b.pays.map(p=>`<tr class="pay"><td>${fmtD(p.t)}${p.note?' · '+esc(p.note):''} <small>(${p.covers?.length?'covered '+covTxt(p):'week of '+esc(p.week)})</small></td><td class="r">−${money(p.amt)}</td></tr>`).join('')||'<tr><td>None this period</td><td></td></tr>'}</table>
  <table><tr class="tot owed"><th>Owed now <small>(past due only)</small></th><th class="r" data-owed>${sgn(past>0.004?past:Math.min(0,bal))}</th></tr>${groupsOf(b).map(g=>`<tr data-duerow><td>Due by ${fmtD(g.due)} (not due yet)</td><td class="r">${sgn(g.amt)}</td></tr>`).join('')}</table>${hoursH(b)}<p style="text-align:center">Thank you! 💖</p></div>`}
@@ -243,7 +259,7 @@ function shareLink(b,f,text){if(NATIVE){NATIVE.shareFile(`${(b.family||'invoice'
 function doPrint(){if(NATIVE)NATIVE.printPage(D.settings.name+' invoice');else print()}
 window.__lsFlush=()=>save();window.__lsReload=()=>Store.load().then(o=>{if(o&&(o._savedAt||0)>(D._savedAt||0)){D=Object.assign(structuredClone(DEF),o);migrate();render();toast('🔄 Updated from widget')}});window.__lsBack=()=>{if(!$('#modal').hidden){$('#modal').hidden=true;return true}return false};
 // ---------- views ----------
-let lastTab=null,tab='here',bview='week',hmode='week',bm=new Date();
+let lastTab=null,tab='here',bview='week',hmode='week',bm=null;const billMonth=()=>bm||(bm=new Date(now()));
 function render(){document.body.className='theme-'+D.settings.theme;$('#title').textContent=D.settings.name;
  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));(VIEWS[tab]||VIEWS.here)();if(lastTab!==tab){V.classList.remove('enter');void V.offsetWidth;V.classList.add('enter');lastTab=tab}countUp()}
 const VIEWS={
@@ -266,7 +282,7 @@ history(){const now=new Date();let from,to;if(hmode==='day'){from=new Date(now);
  <div class="card" hidden><b>Totals</b><br>${Object.keys(tot).map(k=>`<span class="pill" hidden>${esc(kid(k)?.name||'?')}: ${hm(tot[k])} watched${sch[k]?' · 🏫 '+hm(sch[k]):''}</span>`).join('')||'No visits yet'}</div>`+ssCard(ssRows(+from,to),hmode==='day'?'Today':hmode==='week'?'This week':'This month')+
  Object.entries(days).map(([d,l])=>`<div class="card"><b>${new Date(d+'T12:00').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'})}</b><table>${l.map(v=>`<tr class="vrow" data-ev="${v.id}"><td>${esc(kid(v.kid)?.name||'?')} <small class="noprint">✏️</small></td><td>${new Date(v.in).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}–${v.out?new Date(v.out).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'now'}</td><td class="r">${hm(totMs(v)-schoolMs(v))}${schoolMs(v)?`<br><small>🏫 ${hm(schoolMs(v))}</small>`:''}</td></tr>${(v.loc||[]).map(e=>`<tr class="locrow"><td colspan="3"><small>${new Date(e.t).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})} · ${e.at==='school'?'🏫 Went to school':'🏠 Back at home'}</small></td></tr>`).join('')}`).join('')}</table></div>`).join('');
  V.querySelectorAll('[data-m]').forEach(b=>b.onclick=()=>{hmode=b.dataset.m;render()});V.querySelectorAll('[data-ev]').forEach(r=>r.onclick=()=>editVisit(r.dataset.ev))},
-bills(){const y=bm.getFullYear(),m=bm.getMonth();
+bills(){billMonth();const y=bm.getFullYear(),m=bm.getMonth();
  if(bview==='money'){V.innerHTML=`<div class="seg noprint">${['week','month','money'].map(x=>`<button data-bv="${x}" class="${bview===x?'on':''}">${{week:'Weekly bills',month:'Monthly statement',money:'💰 Money'}[x]}</button>`).join('')}</div>`+moneyHtml(moneyData());V.querySelectorAll('[data-bv]').forEach(b=>b.onclick=()=>{bview=b.dataset.bv;render()});return}
  V.innerHTML=stmtBanner()+`<div class="seg noprint">${['week','month','money'].map(x=>`<button data-bv="${x}" class="${bview===x?'on':''}">${{week:'Weekly bills',month:'Monthly statement',money:'💰 Money'}[x]}</button>`).join('')}</div>
  <div class="row noprint"><button class="btn ghost" id="pm">◀</button><h2 style="flex:3;text-align:center">${bm.toLocaleString('en-US',{month:'long',year:'numeric'})}</h2><button class="btn ghost" id="nm">▶</button></div>`+
@@ -288,7 +304,7 @@ bills(){const y=bm.getFullYear(),m=bm.getMonth();
   if(a==='text')sms(f,invText(b));
   if(a==='link')shareLink(b,f,`Your ${b.kind==='statement'?'statement':'invoice'}: owed now ${sgn(owed)}${dueTxt}`);
   if(a==='smslink')sms(f,NATIVE?invText(b):`Hi! Your ${b.biz} ${b.kind==='statement'?'statement':'invoice'}: owed now ${sgn(owed)}${dueTxt} ${invLink(b)}`);if(a==='print')printOne(btn.closest('[data-fam]'),btn.parentNode)})},
-settings(){const S=D.settings,cur=pick(S.rates,dkey(Date.now()))||S.rates[0],today=dkey(monday(Date.now()));
+settings(){const S=D.settings,cur=pick(S.rates,dkey(now()))||S.rates[0],today=dkey(monday(now()));
  V.innerHTML=`<div class="card"><label>Business name</label><input id="sn" value="${esc(S.name)}">
  <label>Theme</label><div class="seg">${['pro','candy','ocean','night'].map(t=>`<button data-t="${t}" class="${S.theme===t?'on':''}">${{pro:'Professional',candy:'Candy',ocean:'Ocean',night:'Night'}[t]}</button>`).join('')}</div><button class="btn" id="ss">💾 Save name</button></div>
  <div class="card" id="ratecard"><h2>💲 Rates</h2>${rateForm(cur,false)}<label>📅 Schedule rate change – effective from</label><input id="r_from" type="date" value="${today}">
@@ -299,7 +315,7 @@ settings(){const S=D.settings,cur=pick(S.rates,dkey(Date.now()))||S.rates[0],tod
  <div class="card"><small>Each week is billed the weekly rate if any kid came Mon–Thu, plus the Friday fee if any kid came Friday, up to the monthly cap. A week belongs to the month its Monday is in and is due on the chosen day of the following week. Unpaid amounts carry into the next bill; payments go to the oldest balance first. Families can override any rate.</small></div>`;
  V.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{S.theme=b.dataset.t;save();render()});
  $('#ss').onclick=()=>{S.name=$('#sn').value||DEF.settings.name;save();toast('Saved ✅');render()};
- $('#rsave').onclick=()=>{const r=readRate(false);if(!r)return;r.from=$('#r_from').value||today;S.rates=S.rates.filter(x=>x.from!==r.from&&x.from!==window.__editFrom).concat(r);window.__editFrom=null;save();toast(r.from>dkey(Date.now())?'📅 Scheduled for '+fmtD(r.from+'T12:00'):'Rates saved ✅');render()};
+ $('#rsave').onclick=()=>{const r=readRate(false);if(!r)return;r.from=$('#r_from').value||today;S.rates=S.rates.filter(x=>x.from!==r.from&&x.from!==window.__editFrom).concat(r);window.__editFrom=null;save();toast(r.from>dkey(now())?'📅 Scheduled for '+fmtD(r.from+'T12:00'):'Rates saved ✅');render()};
  bindHist(S.rates,'g',()=>render());
  showStorage();$('#ex').onclick=()=>{if(NATIVE){NATIVE.shareFile('littlestars-backup-'+dkey(Date.now())+'.json','application/json',JSON.stringify(D,null,1),null);return}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(D,null,1)],{type:'application/json'}));a.download='littlestars-backup-'+dkey(Date.now())+'.json';a.click()};
  $('#im').onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());if(!j.kids)throw 0;if(confirm('Replace all data with this backup?')){D=Object.assign(structuredClone(DEF),j);migrate();save();render();toast('Restored ✅')}}catch(_){toast('Not a valid backup')}}}
@@ -310,28 +326,96 @@ function rateForm(r,inh){const ph=k=>inh?`placeholder="Default"`:'',v=k=>r&&r[k]
  <div><label>Friday fee</label><input id="r_friday" type="number" step="0.01" inputmode="decimal" ${ph()} value="${v('friday')}"></div>
  <div><label>Monthly cap ($, 0 = off)</label><input id="r_cap" type="number" step="0.01" inputmode="decimal" ${ph()} value="${v('cap')}"></div>
  <div><label>Due day (next week)</label><select id="r_dueDay">${inh?'<option value="">Default</option>':''}${DOW.map((d,i)=>`<option value="${i}" ${String(v('dueDay'))===String(i)?'selected':''}>${d}</option>`).join('')}</select></div></div>
+ <small class="note">Mon–Thu is billed per day attended (weekly rate ÷ 4, capped at the weekly rate). Friday stays a flat fee.</small>
  <label>Weekly billing</label><select id="r_perFamily">${inh?'<option value="">Default</option>':''}<option value="1" ${v('perFamily')===true?'selected':''}>Per family</option><option value="0" ${v('perFamily')===false?'selected':''}>Per kid</option></select>`}
 function readRate(inh){const r={},num=k=>$('#r_'+k).value;for(const k of ['weekly','friday','cap']){const x=num(k);if(x===''){if(!inh){toast('Enter a '+k+' amount');return null}}else{if(isNaN(+x)||+x<0){toast('Check the '+k+' amount');return null}r[k]=+x}}
  const dd=$('#r_dueDay').value;if(dd!=='')r.dueDay=+dd;const pf=$('#r_perFamily').value;if(pf!=='')r.perFamily=pf==='1';return r}
 function rateHist(list,tag){const L=[...(list||[])].sort((a,b)=>a.from<b.from?1:-1);if(!L.length)return '<small>No overrides – uses default rates.</small>';
- const td=dkey(Date.now()),up=L.filter(r=>r.from>td);return `${up.length?`<div class="upcoming" data-upcoming><b>📅 Upcoming rate changes (${up.length})</b></div>`:''}<table class="rh">${L.map(r=>`<tr class="${r.from>td?'up':''}"><td><b>${r.from>td?'<span class="pill st-partial">Upcoming</span> ':''}from ${fmtD(r.from+'T12:00')}</b><br><small>${RKEYS.filter(k=>r[k]!=null).map(k=>k==='dueDay'?'due '+DOW[r[k]]:k==='perFamily'?(r[k]?'per family':'per kid'):k==='cap'?(+r[k]?'cap '+money(+r[k]):'no cap'):k+' '+money(+r[k])).join(' · ')}</small></td><td class="r"><button class="btn ghost sm" data-ed${tag}="${r.from}">✏️</button>${list.length>1||tag!=='g'?`<button class="btn ghost sm" data-del${tag}="${r.from}">✕</button>`:''}</td></tr>`).join('')}</table>`}
+ const td=dkey(now()),up=L.filter(r=>r.from>td);return `${up.length?`<div class="upcoming" data-upcoming><b>📅 Upcoming rate changes (${up.length})</b></div>`:''}<table class="rh">${L.map(r=>`<tr class="${r.from>td?'up':''}"><td><b>${r.from>td?'<span class="pill st-partial">Upcoming</span> ':''}from ${fmtD(r.from+'T12:00')}</b><br><small>${RKEYS.filter(k=>r[k]!=null).map(k=>k==='dueDay'?'due '+DOW[r[k]]:k==='perFamily'?(r[k]?'per family':'per kid'):k==='cap'?(+r[k]?'cap '+money(+r[k]):'no cap'):k+' '+money(+r[k])).join(' · ')}</small></td><td class="r"><button class="btn ghost sm" data-ed${tag}="${r.from}">✏️</button>${list.length>1||tag!=='g'?`<button class="btn ghost sm" data-del${tag}="${r.from}">✕</button>`:''}</td></tr>`).join('')}</table>`}
 function bindHist(list,tag,after){document.querySelectorAll(`[data-ed${tag}]`).forEach(b=>b.onclick=()=>{const r=list.find(x=>x.from===b.getAttribute('data-ed'+tag));['weekly','friday','cap'].forEach(k=>$('#r_'+k).value=r[k]??'');$('#r_dueDay').value=r.dueDay??'';$('#r_perFamily').value=r.perFamily==null?'':r.perFamily?'1':'0';$('#r_from').value=r.from;window.__editFrom=r.from;$('#r_from').scrollIntoView({block:'center'});toast('Editing change from '+fmtD(r.from+'T12:00'))});document.querySelectorAll(`[data-del${tag}]`).forEach(b=>b.onclick=()=>{if(!confirm('Remove this rate change?'))return;const i=list.findIndex(r=>r.from===b.getAttribute('data-del'+tag));list.splice(i,1);save();after()})}
 function printOne(wrap,btns){document.body.classList.add('printing');const card=btns.previousElementSibling;card.classList.add('printme');setTimeout(()=>{doPrint();setTimeout(()=>{card.classList.remove('printme');document.body.classList.remove('printing')},NATIVE?3000:0)},50)}
 // weekly adjustments, override, payments
+
+function weekRec(key){return D.weeks[key]??=(D.weeks[key]={adj:[],pay:[]})}
+function pastDueWeeks(famId){return ledger(famId).filter(w=>w.weekRem>0.004&&isPastDue(w.due))}
+function lastLapsed(famId){const L=ledger(famId).filter(w=>isPastDue(w.due));return L[L.length-1]||null}
+function pushAdj(key,a){const X=weekRec(key);X.adj??=[];X.adj.push({desc:a.desc||'',amt:cents(a.amt),type:a.type||'extra',t:a.t||now()});return X.adj[X.adj.length-1]}
+function applyAdjustment(famId,currentKey,{type='current',mode='add',amt,desc}={}){
+ type=type||'current';mode=mode||'add';amt=amt==null||amt===''?NaN:+amt;
+ if(mode!=='set'&&!(amt>0)){toast('Enter an amount');return false}
+ if(mode==='set'&&(isNaN(amt)||amt<0)){toast('Enter a valid amount');return false}
+ const note=(desc||'').trim();
+ const w=weekBill(famId,currentKey);
+ if(type==='extra'){
+  const signed=mode==='sub'?-Math.abs(amt):Math.abs(amt);
+  pushAdj(currentKey,{desc:note||(signed<0?'Credit':'Extra charge'),amt:signed,type:'extra'});return true}
+ if(type==='current'){
+  const cur=+w.charges||0,delta=mode==='set'?cents(amt-cur):mode==='sub'?-Math.abs(amt):Math.abs(amt);
+  if(Math.abs(delta)<0.005){toast('No change');return false}
+  pushAdj(currentKey,{desc:note||'Balance adjustment',amt:delta,type:'current'});return true}
+ // past-due bucket
+ const past=+w.pastDue||0,delta=mode==='set'?cents(amt-past):mode==='sub'?-Math.abs(amt):Math.abs(amt);
+ if(Math.abs(delta)<0.005){toast('No change');return false}
+ const label=note||'Adjustment';
+ if(delta<0){
+  let left=-delta;const weeks=pastDueWeeks(famId);
+  if(!weeks.length){toast('No past-due balance to adjust');return false}
+  for(const pw of weeks){if(left<=0.004)break;const take=cents(Math.min(pw.weekRem,left));pushAdj(pw.key,{desc:label,amt:-take,type:'pastDue'});left=cents(left-take)}
+  if(left>0.004)pushAdj(weeks[weeks.length-1].key,{desc:label,amt:-left,type:'pastDue'});
+  return true}
+ const tgt=pastDueWeeks(famId).slice(-1)[0]||lastLapsed(famId);
+ if(!tgt){toast('No past-due week to adjust yet');return false}
+ pushAdj(tgt.key,{desc:label,amt:delta,type:'pastDue'});return true}
+
 function editWeek(key,mode='pay'){const fid=key.split('|')[0],X=D.weeks[key]??={adj:[],pay:[]};X.adj??=[];X.pay??=[];const w=weekBill(fid,key);
- modal(`<h2>${mode==='pay'?'💵 Add Payment':'✏️ Adjust Bill'}</h2><p><b>${esc(w.period)}</b></p><p>This week's charges: <b>${sgn(w.charges)}</b> · Owed now: <b>${sgn(w.pastDue>0.004?w.pastDue:Math.min(0,w.balance))}</b>${groupsOf(w).map(g=>` · Due by ${fmtD(g.due)}: <b>${sgn(g.amt)}</b>`).join('')}</p>
- <div ${mode==='pay'?'hidden':''}><h3>Adjustments</h3>${X.adj.map((a,i)=>`<div class="row"><span style="flex:3">${esc(a.desc)}</span><b>${sgn(+a.amt)}</b><button class="btn ghost sm" data-da="${i}">✕</button></div>`).join('')||'<small>None</small>'}
- <label>Description</label><input id="a_desc" placeholder="Extra Saturday / Sibling discount"><div class="row"><div><label>Amount</label><input id="a_amt" type="number" step="0.01" inputmode="decimal" placeholder="30"></div><div><label>Type</label><select id="a_type"><option value="1">+ Extra charge</option><option value="-1">− Credit / discount</option></select></div></div>
- <button class="btn ghost" id="a_add">➕ Add adjustment</button>
- <h3>Override week total</h3><input id="o_val" type="number" step="0.01" inputmode="decimal" placeholder="Leave blank to use calculated (${money(w.sub)})" value="${X.override??''}"><button class="btn ghost" id="o_save">Set total</button></div>
+ const cal=d=>{const dt=new Date(d),mo=dt.toLocaleString('en-US',{month:'short'}).toUpperCase();return `<span class="calchip"><b>${mo}</b><span>${dt.getDate()}</span></span>`};
+ const pastList=[];ledger(fid).forEach(pw=>mapAdj(D.weeks[pw.key]?.adj).forEach((a,i)=>{if(a.type==='pastDue')pastList.push({key:pw.key,i,a,when:`week of ${fmtD(pw.mon)}`})}));
+ const curList=mapAdj(X.adj).map((a,i)=>({i,a})).filter(x=>x.a.type!=='pastDue');
+ const modeSeg=(id,def)=>`<div class="seg" id="${id}">`+[['set','Set to'],['add','Add'],['sub','Subtract']].map(([v,l])=>`<button type="button" data-v="${v}" class="${v===def?'on':''}">${l}</button>`).join('')+`</div>`;
+ const typeSeg=`<div class="seg" id="a_type">`+[['current','Current balance'],['pastDue','Past-due balance'],['extra','Extra charge']].map(([v,l],i)=>`<button type="button" data-v="${v}" class="${i===0?'on':''}">${l}</button>`).join('')+`</div>`;
+ const list=(arr,attr)=>`<div class="adjlist">`+(arr.map(x=>`<div class="row adjline"><span style="flex:3">${esc(x.a.label)}${x.when?` <small>${esc(x.when)}</small>`:''}</span><b>${sgn(+x.a.amt)}</b><button class="btn ghost sm" ${attr}="${x.key?x.key+'|'+x.i:x.i}">✕</button></div>`).join('')||'<small>None yet</small>')+`</div>`;
+ modal(`<h2>${mode==='pay'?'💵 Add Payment':'✏️ Adjust Bill'}</h2><p class="period"><b>${esc(w.period)}</b></p>
+ <div ${mode==='pay'?'hidden':''}>
+ <p class="hint">Adjust past-due and this week’s charges separately. To record money received, use Add Payment.</p>
+ <div class="adjcards">
+  <div class="duecard pd-card ${w.pastDue>0.004?'late':'clear'}"><span class="chip ${w.pastDue>0.004?'red':'green'}">${w.pastDue>0.004?'⚠':'✓'}</span><span class="lbl">Past due</span><div class="amt">${sgn(w.pastDue||0)}</div><div class="when">${w.pastDue>0.004?'was due '+fmtD((w.prevLines||[]).filter(l=>l.pastDue).map(l=>l.due).sort((a,c)=>a-c)[0]||w.due):'Nothing past due'}</div></div>
+  <div class="duecard cd-card"><span class="chip amber">${cal(w.due)}</span><span class="lbl">Current week</span><div class="amt">${sgn(w.charges)}</div><div class="when">due ${fmtD(w.due)}</div></div>
+ </div>
+ <div class="adjsec"><h3>Past-due balance</h3>${list(pastList,'data-dap')}
+  <label>How to adjust</label>${modeSeg('pd_mode','set')}
+  <label>Amount</label><input id="pd_amt" type="number" step="0.01" inputmode="decimal" placeholder="${(w.pastDue||0).toFixed(2)}">
+  <label>Note</label><input id="pd_desc" placeholder="Corrected prior balance">
+  <button class="btn" id="pd_apply">Apply to past-due</button></div>
+ <div class="adjsec"><h3>Current week</h3><p class="hint">This week’s charges: <b>${sgn(w.charges)}</b> · due ${fmtD(w.due)}</p>${list(curList,'data-da')}
+  <label>How to adjust</label>${modeSeg('cw_mode','add')}
+  <label>Amount</label><input id="cw_amt" type="number" step="0.01" inputmode="decimal">
+  <label>Note</label><input id="cw_desc" placeholder="Balance adjustment">
+  <button class="btn" id="cw_apply">Apply to current week</button></div>
+ <div class="adjsec"><h3>Add adjustment</h3>
+  <label>Type</label>${typeSeg}
+  <div id="a_modewrap"><label>How to adjust</label>${modeSeg('a_mode','add')}</div>
+  <label>Description / note</label><input id="a_desc" placeholder="Extra Saturday / Sibling discount / Corrected prior balance">
+  <div class="row"><div><label>Amount</label><input id="a_amt" type="number" step="0.01" inputmode="decimal" placeholder="30"></div></div>
+  <button class="btn ghost" id="a_add">➕ Add adjustment</button></div>
+ <h3>Set current week total</h3><input id="o_val" type="number" step="0.01" inputmode="decimal" placeholder="Leave blank to use calculated (${money(w.sub)})" value="${X.override??''}"><button class="btn ghost" id="o_save">Set total</button>
+ </div>
  <div ${mode==='adj'?'hidden':''}><h3>Payments</h3>${X.pay.map((p,i)=>`<div class="row"><span style="flex:3">${fmtD(p.t)} ${esc(p.note||'')}</span><b>${money(+p.amt)}</b><button class="btn ghost sm" data-dp="${i}">✕</button></div>`).join('')||'<small>None yet</small>'}
  <div class="row"><div><label>Amount paid</label><input id="p_amt" type="number" step="0.01" inputmode="decimal" placeholder="${Math.max(0,w.balance).toFixed(2)}"></div><div><label>Date</label><input id="p_date" type="date" value="${dkey(Date.now())}"></div></div>
  <label>Note</label><input id="p_note" placeholder="Cash / Venmo / Paid extra"><button class="btn" id="p_add">💵 Record payment</button></div><br><button class="btn ghost" id="w_done">Done</button>`);
  const re=()=>{save();editWeek(key,mode);render()};
- $('#a_add').onclick=()=>{const amt=+$('#a_amt').value;if(!amt)return toast('Enter an amount');X.adj.push({desc:$('#a_desc').value.trim()||($('#a_type').value==='1'?'Extra charge':'Credit'),amt:Math.abs(amt)*+$('#a_type').value});re()};
+ const segVal=id=>{const on=$('#'+id)?.querySelector('.on');return on?on.dataset.v:null};
+ const bindSeg=id=>{$('#'+id)?.querySelectorAll('button').forEach(b=>b.onclick=()=>{b.parentNode.querySelectorAll('button').forEach(x=>x.classList.remove('on'));b.classList.add('on');if(id==='a_type')syncType()})};
+ const syncType=()=>{const t=segVal('a_type')||'current',wrap=$('#a_modewrap');if(wrap)wrap.hidden=(t==='extra')};
+ ['pd_mode','cw_mode','a_mode','a_type'].forEach(bindSeg);syncType();
+ const go=(type,modeId,amtId,descId)=>{if(applyAdjustment(fid,key,{type,mode:segVal(modeId)||'add',amt:+$(amtId).value,desc:$(descId).value})){re();toast('Saved ✅')}};
+ $('#pd_apply').onclick=()=>go('pastDue','pd_mode','#pd_amt','#pd_desc');
+ $('#cw_apply').onclick=()=>go('current','cw_mode','#cw_amt','#cw_desc');
+ $('#a_add').onclick=()=>go(segVal('a_type')||'current',segVal('a_type')==='extra'?'add':'a_mode','#a_amt','#a_desc');
  $('#o_save').onclick=()=>{const v=$('#o_val').value;X.override=v===''?null:+v;re()};
  $('#p_add').onclick=()=>{const amt=+$('#p_amt').value;if(!(amt>0))return toast('Enter a payment amount');X.pay.push({t:+new Date($('#p_date').value+'T12:00'),amt,note:$('#p_note').value.trim()});re()};
- $('#sheet').querySelectorAll('[data-da]').forEach(b=>b.onclick=()=>{if(!confirm('Delete this adjustment?'))return;X.adj.splice(+b.dataset.da,1);re()});$('#sheet').querySelectorAll('[data-dp]').forEach(b=>b.onclick=()=>{if(!confirm('Delete this payment? The balance and carry-over will be recalculated.'))return;X.pay.splice(+b.dataset.dp,1);re()});
+ $('#sheet').querySelectorAll('[data-da]').forEach(b=>b.onclick=()=>{if(!confirm('Delete this adjustment?'))return;X.adj.splice(+b.dataset.da,1);re()});
+ $('#sheet').querySelectorAll('[data-dap]').forEach(b=>{b.onclick=()=>{if(!confirm('Delete this adjustment?'))return;const [k,i]=b.getAttribute('data-dap').split('|'),R=D.weeks[k];if(R?.adj)R.adj.splice(+i,1);re()}});
+ $('#sheet').querySelectorAll('[data-dp]').forEach(b=>b.onclick=()=>{if(!confirm('Delete this payment? The balance and carry-over will be recalculated.'))return;X.pay.splice(+b.dataset.dp,1);re()});
  $('#w_done').onclick=()=>{$('#modal').hidden=true}}
 async function showStorage(){const st=Store.status;await Store.persist();const el=$('#stinfo');if(!el)return;
  let ni={};try{ni=NATIVE?JSON.parse(NATIVE.dataInfo()):{}}catch(e){}el.innerHTML=(NATIVE?`<span class="pill">${st.file?'✅':'—'} Phone data file (+ .old copy)</span><span class="pill">🗂️ ${ni.appBackups||0} app backups</span><span class="pill">📁 ${esc(ni.documentsDir||'')}</span>`:'')+`<span class="pill">${NATIVE?'🔒 Installed app storage':st.persisted?'🔒 Protected from clearing':'⚠️ Browser may clear – install the app'}</span><span class="pill">${st.opfs?'✅':'—'} Data file</span><span class="pill">${st.idb?'✅':'—'} Database</span><span class="pill">${st.ls?'✅':'—'} Quick copy</span><br><small>Last saved: ${D._savedAt?new Date(D._savedAt).toLocaleString():'not yet'}</small>`;
@@ -364,7 +448,7 @@ function editVisit(vid,dr){const v=D.visits.find(x=>x.id===vid);if(!v)return;v.l
 // ---------- editors ----------
 function modal(html){$('#sheet').innerHTML=html;$('#modal').hidden=false}
 $('#modal').onclick=e=>{if(e.target.id==='modal')$('#modal').hidden=true};
-function editFam(id,after){const f=fam(id),today=dkey(monday(Date.now())),cur=id?pick(f.rates,today):null;modal(`<h2>${id?'Edit':'New'} family</h2><label>Family name</label><input id="fn" value="${esc(f.name)}" placeholder="Smith">
+function editFam(id,after){const f=fam(id),today=dkey(monday(now())),cur=id?pick(f.rates,today):null;modal(`<h2>${id?'Edit':'New'} family</h2><label>Family name</label><input id="fn" value="${esc(f.name)}" placeholder="Smith">
  <label>Parent name</label><input id="fp" value="${esc(f.parent)}"><label>Parent phone</label><input id="fph" type="tel" value="${esc(f.phone)}">
  <h3>Rate overrides <small>(blank = default)</small></h3>${rateForm(cur||{},true)}<label>📅 Schedule rate change – effective from</label><input id="r_from" type="date" value="${today}">
  ${id?rateHist(f.rates,'f'):''}
@@ -390,4 +474,4 @@ addEventListener('hashchange',()=>{if(!invoiceView())location.reload()});
 ready.then(()=>{if(!invoiceView())render()});
 addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 if(!NATIVE&&'serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
-window.__ls={D:()=>D,livePay,livePayCfg,lpHtml,famToggle,avgCareH,moneyData,moneyHtml,pdPopup,pdPopupNew,pastDueStrip,pastDueFams,ssRows,famMax,unionMs,sitIv,schIv,editVisit,genStatements,lastMonth,setLoc,schoolMs,weekCalc,monthWeeks,weekBill,ledger,statement,rateAt,editWeek,invText,invLink,invHtml,b64d,setNow,now,save:()=>save(),Store,ready,render};
+window.__ls={D:()=>D,livePay,livePayCfg,lpHtml,famToggle,avgCareH,moneyData,moneyHtml,pdPopup,pdPopupNew,pastDueStrip,pastDueFams,ssRows,famMax,unionMs,sitIv,schIv,editVisit,genStatements,lastMonth,setLoc,schoolMs,weekCalc,monthWeeks,weekBill,ledger,statement,rateAt,editWeek,applyAdjustment,adjLabel,dailyOf,careAmt,invText,invLink,invHtml,b64d,setNow,now,save:()=>save(),Store,ready,render};
