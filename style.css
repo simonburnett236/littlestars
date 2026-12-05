@@ -214,3 +214,12 @@ main.enter{animation:enter .35s cubic-bezier(.2,.8,.2,1)}@keyframes enter{from{o
 .pd-strip .pd-next{display:flex;justify-content:space-between;gap:8px;margin-top:6px;padding:8px 10px;border-radius:12px;background:linear-gradient(145deg,#fff8e1,#ffecb3);color:#7a5200;font-size:.88rem;font-weight:700}
 .chk{display:flex;align-items:center;gap:8px;font-weight:600;margin:6px 0}.chk input{width:auto;margin:0}
 .sheet .note{margin:-4px 2px 8px;font-size:.85rem;color:#4a5688;font-weight:700}
+/* v1.0.10 five-day chips (Mon–Thu full days + Friday slot) */
+.days.five{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-top:10px;text-align:center;font-size:.78rem;font-weight:700}
+.days.five button.d{all:unset;box-sizing:border-box;cursor:pointer;display:block;padding:6px 2px;border-radius:12px;text-align:center;color:inherit;-webkit-tap-highlight-color:transparent}
+.days.five button.d[disabled]{opacity:.4;cursor:default}
+.days.five .d b{display:grid;place-items:center;margin:0 auto 4px;width:34px;height:34px;border-radius:50%;background:#fff;border:2px dashed #b9c3e3;color:#6b77a8;font-size:1.05rem}
+.days.five .d.done b{background:linear-gradient(145deg,#6cc58f,#2e8a57);color:#fff;border:0}
+.days.five .d.fri b{border-color:#e6c36a;color:#9a6b00}.days.five .d.fri.done b{background:linear-gradient(145deg,#f4c95d,#d89a1a);color:#fff;border:0}
+.days.five .d small{font-weight:800}
+#sheet .days.five .d{color:#2b3566}

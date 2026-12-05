@@ -1,8 +1,8 @@
 'use strict';
 const $=s=>document.querySelector(s),V=$('#view'),KEY='littlestars.v1';
 //const AV=['🐻','🐰','🦊','🐼','🐯','🦁','🐸','🐵','🦄','🐙','🐧','🐶','🐱','🦖','🐳','🦋','🚀','⭐'];
-const DEF={families:[],kids:[],visits:[],settings:{rates:[{from:'2000-01-03',weekly:150,cap:600,friday:40,dueDay:2,perFamily:true}],theme:'pro',name:'Little Stars'},weeks:{}};
-let D=structuredClone(DEF);const ready=Store.load().then(o=>{if(o)D=Object.assign(structuredClone(DEF),o);migrate();if(o)return save()});
+const DEF={families:[],kids:[],visits:[],settings:{rates:[{from:'2000-01-03',weekly:150,cap:0,friday:40,dueDay:2,perFamily:true}],theme:'pro',name:'Little Stars'},weeks:{}};
+let D=structuredClone(DEF);const ready=Store.load().then(o=>{if(o)D=Object.assign(structuredClone(DEF),o);migrate();healV1010();if(o)return save()});
 let saving=Promise.resolve();function save(){try{D.livePay=livePayCfg()}catch(e){}saving=Store.save(D);return saving}
 const uid=()=>Math.random().toString(36).slice(2,10),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const money=n=>'$'+n.toFixed(2),pad=n=>String(n).padStart(2,'0');
@@ -45,6 +45,21 @@ let _now=null;const now=()=>_now??Date.now();const setNow=t=>{_now=t==null?null:
 const fmtD=d=>new Date(d).toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
 const DOW=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 const RKEYS=['weekly','cap','friday','dueDay','perFamily'];
+
+// v1.0.10 self-heal (runs once per device): monthly cap off, and Set balances typed in v1.0.9 are converted to a pin so they stop recomputing.
+function healV1010(){D.migr??={};if(D.migr.v1010)return;D.migr.v1010=1;D.pins??={};const S=D.settings;let capOff=false;
+ const offCap=r=>{if(r&&+r.cap===600){r.cap=0;capOff=true}};(S.rates||[]).forEach(offCap);D.families.forEach(f=>(f.rates||[]).forEach(offCap));
+ const healed=[];
+ D.families.forEach(f=>{if(D.pins[f.id])return;let past=null,next=null,due=null,had=false;
+  Object.entries(D.weeks||{}).filter(([k])=>k.startsWith(f.id+'|')).forEach(([k,X])=>{(X.adj||[]).forEach(a=>{if(a.src!=='setbal')return;had=true;let m;if(m=/Balance set to \$([\d,.]+)/.exec(a.desc||''))past=+m[1].replace(/,/g,'');if(m=/Due next set to \$([\d,.]+)/.exec(a.desc||''))next=+m[1].replace(/,/g,'')});if(X.dueSrc==='setbal'&&X.due)due=X.due});
+  if(!had&&/jones/i.test(f.name)&&now()<+new Date('2026-12-11T00:00')){past=120;next=190;due='2026-12-10';had=true}
+  if(!had)return;
+  clearPin(f.id);const raw=famNow(f.id);if(!raw)return;
+  if(past==null)past=raw.past;if(next==null)next=raw.next;if(!due||due<dkey(now()))due=raw.nextDue?dkey(raw.nextDue):null;if(next>0.004&&!due)next=0;
+  const r=setBalances(f.id,{past,next,dueDate:due});if(r.ok)healed.push(`${f.name}: past due ${money(r.past)} · due ${fmtD(r.due)} ${money(r.next)}`)});
+ if(capOff||healed.length)D.notice={v:'1.0.10',cap:capOff,healed}}
+function showNotice(){const n=D.notice;if(!n)return;delete D.notice;save();
+ modal(`<h2>⭐ Updated to 1.0.10</h2><p>${n.healed.length?'<b>Your balances were restored and pinned:</b><br>'+n.healed.map(esc).join('<br>')+'<br><small>They stay exactly like this. Payments you add now lower past due. Change them any time: Bills → 🎯 Set balances.</small><br><br>':''}${n.cap?'<b>Monthly cap turned off.</b> The old $600/month cap was shrinking weeks in 5-Monday months. Turn it back on in Settings → Rates (Monthly cap).<br><br>':''}<b>Billing is now full days:</b> any attended day Mon–Thu = one full day; Friday adds its flat fee automatically. Tap a day on the Live Pay card or in Adjust Bill to mark one attended or missed.</p><button class="btn" id="ntc_ok">Got it</button>`);$('#ntc_ok').onclick=()=>{$('#modal').hidden=true}}
 function migrate(){const S=D.settings;if(!S.rates?.length){const d=DEF.settings.rates[0];S.rates=[{...d,weekly:S.weekly??d.weekly,friday:S.friday??d.friday,perFamily:S.perFamily??d.perFamily}]}
  D.families.forEach(f=>{if(!f.rates){f.rates=[];const o={from:S.rates[0].from};let any=0;['weekly','friday','perFamily'].forEach(k=>{if(f[k]!=null){o[k]=f[k];any=1}});if(any)f.rates.push(o)}});D.weeks??={}}
 const pick=(list,day)=>[...(list||[])].sort((a,b)=>a.from<b.from?-1:1).filter(r=>r.from<=day).pop();
@@ -55,10 +70,13 @@ function weekCalc(famId,mon){const r=rateAt(famId,mon),end=addD(mon,7),kids=D.ki
  const kl=kids.map(k=>{const vs=D.visits.filter(v=>v.kid===k.id&&v.in>=+mon&&v.in<end),mtSet=new Set();let fr=false;
   vs.forEach(v=>{const d=new Date(v.in).getDay();if(d>=1&&d<=4)mtSet.add(dkey(v.in));if(d===5)fr=true});
   return{name:k.name,...dayMs(vs),ms:vs.reduce((s,v)=>s+totMs(v)-schoolMs(v),0),sms:vs.reduce((s,v)=>s+schoolMs(v),0),mt:mtSet.size>0,fr,mtDays:mtSet.size,mtSet:[...mtSet]}});
+ // Manual day marks (tap a day chip): 'add' = attended, 'skip' = not attended. Applies to every kid in the family.
+ const MK=D.dayMarks||{};for(let i=0;i<5;i++){const ds=dkey(addD(mon,i)),m=MK[famId+'|'+ds];if(!m)continue;kl.forEach(k=>{if(i<4){if(m==='add'){if(!k.mtSet.includes(ds))k.mtSet.push(ds)}else k.mtSet=k.mtSet.filter(x=>x!==ds)}else k.fr=m==='add'})}
+ kl.forEach(k=>{k.mtDays=k.mtSet.length;k.mt=k.mtDays>0});
  const famSet=new Set();kl.forEach(k=>k.mtSet.forEach(d=>famSet.add(d)));
  const mtDays=r.perFamily?famSet.size:kl.reduce((s,k)=>s+k.mtDays,0);
  const mt=r.perFamily?(kl.some(k=>k.mt)?1:0):kl.filter(k=>k.mt).length,fr=r.perFamily?(kl.some(k=>k.fr)?1:0):kl.filter(k=>k.fr).length;
- return{mon:+mon,mt,fr,r,kl,nk:Math.max(1,kids.length),mtDays,famDays:famSet.size,daily:dailyOf(r.weekly)}}
+ return{mon:+mon,mt,fr,r,kl,nk:Math.max(1,kids.length),mtDays,famDays:famSet.size,famSet:[...famSet],daily:dailyOf(r.weekly)}}
 const dueOf=(mon,r)=>addD(mon,7+((+r.dueDay+6)%7));
 function mondaysOf(y,m){const out=[];for(let d=new Date(y,m,1);d.getMonth()===m;d.setDate(d.getDate()+1))if(d.getDay()===1)out.push(new Date(d));return out}
 function careAmt(w){const r=w.r,d=dailyOf(r.weekly);
@@ -70,16 +88,28 @@ function adjLabel(a){const t=a.type||'extra',d=(a.desc||'').trim();
  if(t==='pastDue')return d?(/^(adjustment|past-due)\b/i.test(d)?d:`Adjustment · ${d}`):'Adjustment';
  return d||(+a.amt<0?'Credit':'Extra charge')}
 function mapAdj(list){return (list||[]).map(a=>({...a,label:adjLabel(a),amt:+a.amt,type:a.type||'extra'}))}
+let PIN_BUSY=false,PIN_ADJ={},PIN_MASK=null,PIN_RAW=false;
 function monthWeeksRaw(famId,y,m){let used=0;return mondaysOf(y,m).map(mon=>{const w=weekCalc(famId,mon),r=w.r,ca=careAmt(w),full=ca.raw;
  const capLeft=+r.cap>0?Math.max(0,+r.cap*(r.perFamily?1:w.nk)-used):Infinity,wk=cents(Math.min(full,capLeft));used=cents(used+wk);
  const it=[];if(ca.days>0||wk>0.004)it.push({label:`Weekly care Mon–Thu${r.perFamily?'':' ('+w.mt+' kid'+(w.mt>1?'s':'')+')'} ${ca.days} day${ca.days===1?'':'s'} × ${money(ca.daily)}${wk<full-0.004?' – capped at '+money(+r.cap)+'/mo':''}`,amt:wk});
+  if(!w.fr&&(ca.days>0||wk>0.004))it.push({label:`Friday ${fmtD(addD(w.mon,4))} · no Friday care (adds ${money(+r.friday)} automatically if attended)`,amt:0,friNone:true});
  if(w.fr)it.push({label:`Friday fee ${fmtD(addD(w.mon,4))}${r.perFamily?'':' ('+w.fr+' kid'+(w.fr>1?'s':'')+')'} ${w.fr}×${money(+r.friday)}`,amt:cents(w.fr*+r.friday)});
- const key=famId+'|'+dkey(mon),X=D.weeks?.[key]||{},adj=mapAdj(X.adj);
- const hasOv=X.override!=null&&X.override!=='',manual=cents(adj.filter(a=>a.type==='current'||a.type==='pastDue').reduce((s,i)=>s+i.amt,0)),subAll=cents(it.reduce((s,i)=>s+i.amt,0)+adj.reduce((s,i)=>s+i.amt,0)),sub=hasOv?cents(subAll-manual):subAll,charges=hasOv?cents(+X.override+manual):subAll;
+ const key=famId+'|'+dkey(mon),X=D.weeks?.[key]||{},adj=mapAdj([...(X.adj||[]),...(PIN_ADJ[key]||[])]);
+ const ovv=(PIN_RAW&&X.pinOv)?null:X.override,hasOv=ovv!=null&&ovv!=='',manual=cents(adj.filter(a=>a.type==='current'||a.type==='pastDue').reduce((s,i)=>s+i.amt,0)),subAll=cents(it.reduce((s,i)=>s+i.amt,0)+adj.reduce((s,i)=>s+i.amt,0)),sub=hasOv?cents(subAll-manual):subAll,charges=hasOv?cents(+ovv+manual):subAll;
  const dueAt=X.due&&/^\d{4}-\d{2}-\d{2}$/.test(X.due)?+new Date(X.due+'T00:00'):dueOf(mon,r);
- return{...w,key,due:dueAt,dueSet:!!(X.due&&/^\d{4}-\d{2}-\d{2}$/.test(X.due)),items:it,adj,override:hasOv?+X.override:null,sub,charges,pays:(X.pay||[]).map(p=>({...p,amt:+p.amt}))}})}
+ return{...w,key,due:dueAt,dueSet:!!(X.due&&/^\d{4}-\d{2}-\d{2}$/.test(X.due)),items:it,adj,override:hasOv?+ovv:null,pinned:!!(X.pinOv&&hasOv),sub,charges,pays:(X.pay||[]).filter(p=>!PIN_MASK||p.seen).map(p=>({...p,amt:+p.amt}))}})}
 // Ledger over all time with FIFO payment allocation (oldest balance first); unpaid amounts carry into later weeks.
-function ledger(famId){const ks=D.kids.filter(k=>k.family===famId).map(k=>k.id),times=D.visits.filter(v=>ks.includes(v.kid)).map(v=>v.in);
+function ledger(famId){const P=D.pins&&D.pins[famId];if(!P||PIN_BUSY)return ledgerRaw(famId);
+ PIN_BUSY=true;try{
+  PIN_ADJ={};PIN_MASK=true;const L0=ledgerRaw(famId);PIN_MASK=null;
+  const ti=L0.findIndex(w=>w.key===P.tkey);
+  if(ti>=0){const base=cents((L0[ti].prevLines||[]).filter(l=>l.pastDue).reduce((a,l)=>a+l.amt,0)),delta=cents(P.past-base);
+   if(Math.abs(delta)>=0.005){const prior=L0.slice(0,ti).filter(w=>w.weekRem>0.004&&isPastDue(w.due)),mk=a=>({desc:'Balance set to '+money(P.past),amt:a,type:'pastDue',src:'setbal'});
+    if(delta<0){let left=-delta;for(const pw of prior){if(left<0.005)break;const take=cents(Math.min(pw.weekRem,left));(PIN_ADJ[pw.key]??=[]).push(mk(-take));left=cents(left-take)}
+     if(left>0.004){const t=prior[prior.length-1]||L0[0];(PIN_ADJ[t.key]??=[]).push(mk(-left))}}
+    else{const lap=L0.slice(0,ti).filter(w=>isPastDue(w.due)),t=prior[prior.length-1]||lap[lap.length-1]||L0[0];(PIN_ADJ[t.key]??=[]).push(mk(delta))}}}
+  return ledgerRaw(famId)}finally{PIN_ADJ={};PIN_MASK=null;PIN_BUSY=false}}
+function ledgerRaw(famId){const ks=D.kids.filter(k=>k.family===famId).map(k=>k.id),times=D.visits.filter(v=>ks.includes(v.kid)).map(v=>v.in);
  Object.keys(D.weeks||{}).filter(k=>k.startsWith(famId+'|')).forEach(k=>times.push(+new Date(k.split('|')[1]+'T12:00')));
  const t0=now();if(!times.length)times.push(t0);let d=new Date(Math.min(...times));d=new Date(d.getFullYear(),d.getMonth(),1);
  const last=new Date(Math.max(t0,...times)),out=[],open=[];
@@ -231,20 +261,28 @@ function famIv(famId,t,from,to){const ks=D.kids.filter(k=>k.family===famId).map(
 function avgCareH(famId,before){const ks=D.kids.filter(k=>k.family===famId).map(k=>k.id),by={};
  D.visits.filter(v=>ks.includes(v.kid)&&v.out&&v.out<=before).forEach(v=>{(by[dkey(new Date(v.in))]??=[]).push([v.in,v.out])});
  const days=Object.values(by).map(iv=>unionMs(iv)/36e5).filter(h=>h>0.05);return days.length?days.reduce((a,b)=>a+b,0)/days.length:9}
-function livePay(famId,t=now()){const mon=+monday(t),r=rateAt(famId,new Date(mon)),weekly=+r.weekly||0,dayCap=weekly/4;
- /* avg from records before this week (rate fixed all week); 9h if none */const avgH=avgCareH(famId,mon);const rate=avgH>0?dayCap/avgH:0;
- const days=[0,1,2,3].map(i=>{const s=+addD(new Date(mon),i),e=+addD(new Date(mon),i+1);return Math.min(dayCap,unionMs(famIv(famId,t,s,e))/36e5*rate)});
- const ks=D.kids.filter(k=>k.family===famId).map(k=>k.id),vs=D.visits.filter(v=>ks.includes(v.kid));const open=vs.filter(v=>!v.out);
- const total=Math.min(weekly,days.reduce((a,b)=>a+b,0)),lastOut=Math.max(0,...vs.filter(v=>v.out).map(v=>v.out));
- const dow=(new Date(t).getDay()+6)%7;return{famId,name:fam(famId).name,weekly,dayCap,avgH,rate,days,total,inCare:open.length>0,since:open.length?Math.min(...open.map(v=>v.in)):null,lastOut:lastOut||null,mon,dow,accruing:open.length>0&&dow<4&&total<weekly-0.004&&days[dow]<dayCap-0.004}}
-function livePayCfg(){const t=now(),mon=+monday(t),o={};D.families.forEach(f=>{const L=livePay(f.id,t);o[f.id]={name:f.name,weekly:L.weekly,avgH:L.avgH}});return{at:t,mon,fams:o}}
-function lpHtml(L){const c=Math.round(L.total*100),pct=L.weekly?Math.min(100,c/L.weekly):0,DN=['Mon','Tue','Wed','Thu'];
- const st=L.inCare?(L.accruing?`in care since ${new Date(L.since).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}`:L.dow>=4?'in care · Live pay counts Mon–Thu only':'in care · today\'s cap reached'):(L.lastOut?`paused · last care ${new Date(L.lastOut).toLocaleString('en-US',{weekday:'short',hour:'numeric',minute:'2-digit'})}`:'paused');
+function livePay(famId,t=now()){const mon=new Date(+monday(t)),w=weekCalc(famId,mon),r=w.r,weekly=+r.weekly||0,dayCap=dailyOf(weekly),fri=+r.friday||0,ca=careAmt(w);
+ const dk=i=>dkey(addD(mon,i)),started=i=>+addD(mon,i)<=t;
+ const days=[0,1,2,3].map(i=>{const ds=dk(i);if(!started(i))return 0;return r.perFamily?(w.famSet.includes(ds)?dayCap:0):cents(w.kl.filter(k=>k.mtSet.includes(ds)).length*dayCap)});
+ const att=days.map(x=>x>0.004),friAtt=started(4)&&w.fr>0,friAmt=friAtt?cents(w.fr*fri):0,care=cents(Math.min(ca.raw,days.reduce((a,b)=>a+b,0)||0)||0);
+ const ks=D.kids.filter(k=>k.family===famId).map(k=>k.id),vs=D.visits.filter(v=>ks.includes(v.kid)),open=vs.filter(v=>!v.out),lastOut=Math.max(0,...vs.filter(v=>v.out).map(v=>v.out));
+ const dow=(new Date(t).getDay()+6)%7,total=cents(care+friAmt);
+ return{famId,name:fam(famId).name,weekly,dayCap,friday:fri,days,att,dates:[0,1,2,3,4].map(dk),care,friAtt,friAmt,total,inCare:open.length>0,since:open.length?Math.min(...open.map(v=>v.in)):null,lastOut:lastOut||null,mon:+mon,dow,fullWeek:cents(weekly+fri)}}
+function livePayCfg(){const t=now(),mon=+monday(t),o={};D.families.forEach(f=>{const L=livePay(f.id,t),mk={};[0,1,2,3,4].forEach(i=>{const d=dkey(addD(new Date(mon),i)),m=D.dayMarks?.[f.id+'|'+d];if(m)mk[d]=m});o[f.id]={name:f.name,weekly:L.weekly,friday:L.friday,marks:mk}});return{at:t,mon,fams:o}}
+function lpHtml(L){const pct=L.weekly?Math.min(100,L.care/L.weekly*100):0,DN=['Mon','Tue','Wed','Thu','Fri'],c=Math.round(L.total*100);
+ const st=L.inCare?`in care since ${new Date(L.since).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'})}`:(L.lastOut?`paused · last care ${new Date(L.lastOut).toLocaleString('en-US',{weekday:'short',hour:'numeric',minute:'2-digit'})}`:'paused');
+ const chip=(i)=>{const on=i<4?L.att[i]:L.friAtt,amt=i<4?L.dayCap:L.friday,fut=+new Date(L.dates[i]+'T00:00')>now();return `<button type="button" class="d ${on?'done':''} ${i===4?'fri':''}" data-lpday="${L.famId}|${L.dates[i]}" ${fut?'disabled':''}><b>${on?'✓':'+'}</b>${DN[i]}<br><small>${on?money(amt):(i===4?'+'+money(amt):'$0.00')}</small></button>`};
  return `<div class="live ${L.inCare?'on':'off'}" data-livepay="${L.famId}"><div class="top"><span class="dot"></span>Live pay · ${esc(L.name)} · ${st}</div>
- <div class="row2"><div class="ring" style="--p:${pct}%"><span>${Math.round(pct)}%</span></div><div><div class="amt" data-lpamt>$${Math.floor(c/100)}<small>.${String(c%100).padStart(2,'0')}</small></div><div class="sub">${c>=Math.round(L.weekly*100)&&L.weekly>0?'✓ Week complete · '+money(L.weekly)+' earned':'earned so far this week · of '+money(L.weekly)}</div></div></div>
+ <div class="row2"><div class="ring" style="--p:${pct}%"><span>${Math.round(pct)}%</span></div><div><div class="amt" data-lpamt>$${Math.floor(c/100)}<small>.${String(c%100).padStart(2,'0')}</small></div><div class="sub">this week · Mon–Thu ${money(L.care)}${L.care>=L.weekly-0.004&&L.weekly>0?' ✓':''} + Friday ${money(L.friAmt)}</div></div></div>
  <div class="bar"><i style="width:${pct}%"></i></div>
- <div class="days">${L.days.map((v,i)=>{const f=L.dayCap?v/L.dayCap:0;return `<div class="d ${f>=0.999?'done':f>0?'now':''}" style="--p:${f*100}%"><b>${f>=0.999?'✓':''}</b>${DN[i]}<br><small>${money(v)}</small></div>`}).join('')}</div>
- <div class="foot">Builds only while a kid is checked in (~${money(L.rate)}/hr = ${money(L.dayCap)} ÷ usual ${(Math.round(L.avgH*10)/10)} h day), up to ${money(L.dayCap)}/day Mon–Thu and ${money(L.weekly)}/week. Tracking only. Bills don't change.</div></div>`}
+ <div class="days five">${[0,1,2,3,4].map(chip).join('')}</div>
+ <div class="foot">Full days, same as the bill: each day attended Mon–Thu = ${money(L.dayCap)} (max ${money(L.weekly)}/week). Friday = ${money(L.friday)} flat, added automatically when attended. Tap a day to mark it attended or missed.</div></div>`}
+function toggleDay(fid,ds){const d=new Date(ds+'T12:00'),dw=d.getDay();if(dw<1||dw>5)return;if(+new Date(ds+'T00:00')>now())return toast('That day has not happened yet');
+ const mon=monday(d),w=weekCalc(fid,mon),k=fid+'|'+ds,on=dw===5?w.fr>0:w.famSet.includes(ds);D.dayMarks??={};
+ if(on){if(D.dayMarks[k]==='add')delete D.dayMarks[k];else D.dayMarks[k]='skip'}else{if(D.dayMarks[k]==='skip')delete D.dayMarks[k];else D.dayMarks[k]='add'}
+ save();const P=D.pins&&D.pins[fid];
+ toast(`${fmtD(d)} marked ${on?'not attended':'attended ✅'}`+(dw===5?` (Friday ${on?'−':'+'}${money(+w.r.friday)} automatically)`:'')+(P&&+mon>=P.tmon?' · Set balances is pinned, so it will not change until you update it':''));return !on}
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-lpday],[data-dd]');if(!b)return;e.preventDefault();const [fid,ds]=(b.dataset.lpday||b.dataset.dd).split('|');toggleDay(fid,ds);if(b.dataset.dd){const k=b.dataset.wk;editWeek(k,'adj')}render()});
 function lpCards(){const t=now();return D.families.map(f=>livePay(f.id,t)).filter(L=>L.inCare||L.total>0.004).map(lpHtml).join('')}
 function lpTick(){document.querySelectorAll('[data-livepay]').forEach(el=>{const L=livePay(el.dataset.livepay);const h=lpHtml(L);if(el.outerHTML!==h)el.outerHTML=h})}
 // ---- Family check-in: tap a family header to check in every kid in that family (individual buttons still work).
@@ -292,7 +330,7 @@ bills(){billMonth();const y=bm.getFullYear(),m=bm.getMonth();
    return `<div data-fam="${f.id}">${saved?`<p class="noprint"><span class="pill st-paid">🔒 Saved statement v${saved.version} · ${new Date(saved.at).toLocaleString()}</span></p>`:`<p class="noprint"><span class="pill">${monthDone(y,m)?'Preview – not generated':'Month in progress – preview only'}</span></p>`}${invHtml(saved?saved.b:statement(f.id,y,m))}${btns(saved?'saved:'+sk:'month')}
    ${monthDone(y,m)?`<button class="btn ${saved?'ghost':''} noprint" data-gen="${y},${m}">${saved?'🔄 Regenerate (correct) statement':'📄 Generate statement'}</button>`:''}
    <div class="card noprint" data-past><b>🗂️ Past statements</b>${past.map(x=>`<div class="row"><span style="flex:3">${mname(+x.month.slice(0,4),+x.month.slice(5)-1)} <small>v${x.version} · ${sgn(x.b.balance)}</small></span><button class="btn ghost sm" data-open="${f.id}|${x.month}">Open</button></div>`).join('')||'<small>None yet</small>'}</div></div>`}
-  return `<div data-fam="${f.id}"><h2>👪 ${esc(f.name)}</h2>`+monthWeeks(f.id,y,m).map(w=>invHtml(weekBill(f.id,w))+btns(w.key,`<button class="btn primary" data-a="pay">💵 Add Payment</button>${w.balance>0.004?`<button class="btn ghost" data-a="paid">✅ Paid in full</button>`:''}<button class="btn ghost" data-a="adj">✏️ Adjust Bill</button>`)).join('')+'</div>'}).join('');
+  return `<div data-fam="${f.id}"><h2>👪 ${esc(f.name)}</h2>`+monthWeeks(f.id,y,m).map(w=>invHtml(weekBill(f.id,w))+btns(w.key,`<button class="btn primary" data-a="pay">💵 Add Payment</button>${w.balance>0.004?`<button class="btn ghost" data-a="paid">✅ Paid in full</button>`:''}<button class="btn ghost" data-a="adj">✏️ Adjust Bill</button><button class="btn ghost" data-a="adj">📅 Add / mark a day</button>`)).join('')+'</div>'}).join('');
  V.querySelectorAll('[data-bv]').forEach(b=>b.onclick=()=>{bview=b.dataset.bv;render()});
 
  V.querySelectorAll('[data-gen]').forEach(b=>b.onclick=()=>{const [gy,gm]=b.dataset.gen.split(',').map(Number),had=D.statements?.[b.closest('[data-fam]').dataset.fam+'|'+mkey(gy,gm)];if(had&&!confirm('Regenerate? This replaces the saved statement with current numbers.'))return;genStatements(gy,gm);toast('Statement saved 🔒');render()});
@@ -345,23 +383,24 @@ function pushAdj(key,a){const X=weekRec(key);X.adj??=[];X.adj.push({desc:a.desc|
 // Family-level "right now" view: exactly what the home strip and newest invoice show.
 function famNow(fid){const ws=ledger(fid).filter(w=>w.mon<=now()),last=ws[ws.length-1];if(!last)return null;
  const g=last.comingGroups||[];let tgt=last;if(g.length){const wk=g[0].weeks[g[0].weeks.length-1];tgt=ws.find(x=>x.mon===wk)||last}
- return{past:cents(last.pastDue||0),groups:g,target:tgt,last,next:g.length?cents(g[0].amt):0,nextDue:g.length?g[0].due:null}}
-// Set balances: type "Past due now" and "Due next" (+ due date). Saved as noted adjustments (src 'setbal') so payments and attendance still move the numbers
-// and nothing recomputes them away. Re-running replaces the previous set-balance adjustments instead of stacking.
+ return{past:cents(last.pastDue||0),groups:g,target:tgt,last,next:g.length?cents(g[0].amt):0,nextDue:g.length?g[0].due:null,pinned:!!(D.pins&&D.pins[fid])}}
+// What attendance alone says (ignores any Set balances pin).
+function famNowRaw(fid){const a=PIN_BUSY,b=PIN_RAW;PIN_BUSY=true;PIN_RAW=true;PIN_ADJ={};try{return famNow(fid)}finally{PIN_BUSY=a;PIN_RAW=b}}
+function clearPin(fid){if(D.pins)delete D.pins[fid];Object.keys(D.weeks||{}).filter(k=>k.startsWith(fid+'|')).forEach(k=>{const X=D.weeks[k];if(X.adj)X.adj=X.adj.filter(a=>a.src!=='setbal');if(X.pinOv){delete X.override;delete X.pinOv}})}
+// Set balances = a PIN. Past due now is held exactly as typed for all weeks before the target week (attendance edits there cannot move it);
+// Due next becomes that week's total, exactly as typed. Payments recorded AFTER saving lower past due (oldest first). Re-saving replaces the pin.
+// "Back to automatic" removes it. Nothing is stored as a difference, so nothing recomputes away.
 function setBalances(fid,{past,next,dueDate,repeat}={}){
  past=+past;next=+next;if(isNaN(past)||past<0){toast('Enter what is past due now (0 is fine)');return {ok:false}}
  if(isNaN(next)||next<0){toast('Enter what is due next (0 is fine)');return {ok:false}}
  if(next>0.004&&!/^\d{4}-\d{2}-\d{2}$/.test(dueDate||'')){toast('Pick the due date');return {ok:false}}
  if(next>0.004&&dueDate<dkey(now())){toast('Pick a due date that has not passed yet');return {ok:false}}
- Object.keys(D.weeks||{}).filter(k=>k.startsWith(fid+'|')).forEach(k=>{const X=D.weeks[k];if(X.adj)X.adj=X.adj.filter(a=>a.src!=='setbal')});
- let info=famNow(fid);if(!info){toast('No weeks to set yet');return {ok:false}}
- const tkey=info.target.key;
- if(next>0.004&&dueDate){const R=weekRec(tkey);R.due=dueDate;R.dueSrc='setbal'}
- info=famNow(fid);
- if(Math.abs(info.past-past)>=0.005){if(!applyAdjustment(fid,tkey,{type:'pastDue',mode:'set',amt:past,desc:'Balance set to '+money(past),src:'setbal'}))return {ok:false}}
- info=famNow(fid);const tdue=info.target.due;
- const grp=info.groups.find(g=>dkey(g.due)===dkey(tdue)),cur=grp?cents(grp.amt):0;
- if(Math.abs(cur-next)>=0.005)pushAdj(tkey,{desc:'Due next set to '+money(next),amt:cents(next-cur),type:'current',src:'setbal'});
+ clearPin(fid);const info=famNow(fid);if(!info){toast('No weeks to set yet');return {ok:false}}
+ const tkey=info.target.key,X=weekRec(tkey);
+ if(next>0.004&&dueDate){X.due=dueDate;X.dueSrc='setbal'}
+ X.override=cents(next);X.pinOv=true;
+ Object.keys(D.weeks).filter(k=>k.startsWith(fid+'|')).forEach(k=>(D.weeks[k].pay||[]).forEach(q=>q.seen=1));
+ (D.pins??={})[fid]={past:cents(past),next:cents(next),due:dueDate||null,tkey,tmon:info.target.mon,setAt:now()};
  if(repeat&&dueDate){const f=fam(fid),wd=new Date(dueDate+'T12:00').getDay(),from=dkey(addD(info.target.mon,7));f.rates??=[];const base=pick(f.rates,from)||{};f.rates=f.rates.filter(r=>r.from!==from).concat({...base,from,dueDay:wd})}
  save();const fin=famNow(fid);
  return{ok:Math.abs(fin.past-past)<0.005&&Math.abs(fin.next-next)<0.005,past:fin.past,next:fin.next,due:fin.nextDue,key:tkey}}
@@ -395,21 +434,23 @@ function applyAdjustment(famId,currentKey,{type='current',mode='add',amt,desc,sr
 
 
 function setBal(fid){const fams=D.families;if(!fams.length)return toast('Add a family first');fid=fid&&fam(fid).id?fid:fams[0].id;
- const info=famNow(fid);if(!info)return toast('No weeks yet');
+ const info=famNow(fid);if(!info)return toast('No weeks yet');const raw=famNowRaw(fid),P=D.pins&&D.pins[fid];
  const dd=info.nextDue||info.target.due,wdTxt=d=>new Date(d+'T12:00').toLocaleDateString('en-US',{weekday:'long',month:'short',day:'numeric'});
- modal(`<h2>🎯 Set balances</h2><p class="hint">Type exactly what you want the app to show. It saves as a noted adjustment, so invoices and statements match and nothing recalculates it away. Payments and new attendance still change it.</p>
+ modal(`<h2>🎯 Set balances</h2><p class="hint">Type exactly what you want the app to show. It is held as typed on the home screen, balance cards, invoices and statements. Payments you record <b>after</b> saving lower past due. Attendance changes to the weeks you set will not move it; tap <b>Back to automatic</b> to recalculate from attendance.</p>
  ${fams.length>1?`<label>Family</label><select id="sb_fam">${fams.map(f=>`<option value="${f.id}" ${f.id===fid?'selected':''}>${esc(f.name)}</option>`).join('')}</select>`:`<p><b>${esc(fam(fid).name)} family</b></p>`}
- <div class="adjsec"><label for="sb_past">Past due now</label><input id="sb_past" type="number" step="0.01" inputmode="decimal" value="${info.past.toFixed(2)}">
- <label for="sb_next">Due next</label><input id="sb_next" type="number" step="0.01" inputmode="decimal" value="${info.next.toFixed(2)}">
+ ${P?`<div class="note" style="margin:0 0 8px">📌 Pinned: past due ${money(P.past)} · due next ${money(P.next)}${P.due?' · due '+fmtD(P.due+'T12:00'):''}</div>`:''}
+ <div class="adjsec"><label for="sb_past">Past due now</label><input id="sb_past" type="number" step="0.01" inputmode="decimal" value="${info.past.toFixed(2)}"><div class="note">Attendance alone says ${money(raw?raw.past:0)}</div>
+ <label for="sb_next">Due next (Mon–Thu + Friday for that week)</label><input id="sb_next" type="number" step="0.01" inputmode="decimal" value="${info.next.toFixed(2)}"><div class="note">Attendance alone says ${money(raw?raw.next:0)}</div>
  <label for="sb_date">Due date</label><input id="sb_date" type="date" value="${dkey(dd)}"><div class="note" id="sb_wd">${wdTxt(dkey(dd))}</div>
  <label class="chk"><input type="checkbox" id="sb_rep"> Use this weekday for later weeks too</label></div>
- <button class="btn" id="sb_save">Save balances</button><br><button class="btn ghost" id="sb_cancel">Cancel</button>`);
+ <button class="btn" id="sb_save">Save balances</button>${P?'<br><button class="btn out" id="sb_auto">Back to automatic</button>':''}<br><button class="btn ghost" id="sb_cancel">Cancel</button>`);
  const sync=()=>{const v=$('#sb_date').value;$('#sb_wd').textContent=v?wdTxt(v):''};$('#sb_date').oninput=sync;
  if($('#sb_fam'))$('#sb_fam').onchange=()=>setBal($('#sb_fam').value);
  $('#sb_cancel').onclick=()=>{$('#modal').hidden=true};
+ if($('#sb_auto'))$('#sb_auto').onclick=()=>{clearPin(fid);save();$('#modal').hidden=true;render();toast('Back to automatic — balances follow attendance again')};
  $('#sb_save').onclick=()=>{const r=setBalances(fid,{past:$('#sb_past').value,next:$('#sb_next').value,dueDate:$('#sb_date').value,repeat:$('#sb_rep').checked});if(!r.ok){if(r.past!=null)toast('Could not match exactly – past due '+money(r.past)+', due next '+money(r.next));return}
   $('#modal').hidden=true;render();toast(`Saved ✅ Past due ${money(r.past)} · Due ${fmtD(r.due)} ${money(r.next)}`)}}
-function editWeek(key,mode='pay'){const fid=key.split('|')[0],X=D.weeks[key]??={adj:[],pay:[]};X.adj??=[];X.pay??=[];const w=weekBill(fid,key),fnow=famNow(fid),pdNow=fnow?fnow.past:(w.pastDue||0);
+function editWeek(key,mode='pay'){const fid=key.split('|')[0],X=D.weeks[key]??={adj:[],pay:[]};X.adj??=[];X.pay??=[];const wkR=rateAt(fid,new Date(key.split('|')[1]+'T00:00')),wkRate=+wkR.weekly||0,friRate=+wkR.friday||0,w=weekBill(fid,key),fnow=famNow(fid),pdNow=fnow?fnow.past:(w.pastDue||0);
  const cal=d=>{const dt=new Date(d),mo=dt.toLocaleString('en-US',{month:'short'}).toUpperCase();return `<span class="calchip"><b>${mo}</b><span>${dt.getDate()}</span></span>`};
  const pastList=[];ledger(fid).forEach(pw=>mapAdj(D.weeks[pw.key]?.adj).forEach((a,i)=>{if(a.type==='pastDue')pastList.push({key:pw.key,i,a,when:`week of ${fmtD(pw.mon)}`})}));
  const curList=mapAdj(X.adj).map((a,i)=>({i,a})).filter(x=>x.a.type!=='pastDue');
@@ -418,6 +459,8 @@ function editWeek(key,mode='pay'){const fid=key.split('|')[0],X=D.weeks[key]??={
  const list=(arr,attr)=>`<div class="adjlist">`+(arr.map(x=>`<div class="row adjline"><span style="flex:3">${esc(x.a.label)}${x.when?` <small>${esc(x.when)}</small>`:''}</span><b>${sgn(+x.a.amt)}</b><button class="btn ghost sm" ${attr}="${x.key?x.key+'|'+x.i:x.i}">✕</button></div>`).join('')||'<small>None yet</small>')+`</div>`;
  modal(`<h2>${mode==='pay'?'💵 Add Payment':'✏️ Adjust Bill'}</h2><p class="period"><b>${esc(w.period)}</b></p>
  <div ${mode==='pay'?'hidden':''}>
+ <h3>Days attended</h3><p class="hint">Tap a day to mark it attended or missed. Mon–Thu = ${money(dailyOf(wkRate))} each (max ${money(wkRate)}); Friday adds ${money(friRate)} automatically.</p>
+ <div class="days five" id="daychips">${[0,1,2,3,4].map(i=>{const mD=new Date(key.split('|')[1]+'T00:00'),dd=dkey(addD(mD,i)),wc=weekCalc(fid,mD),on=i<4?wc.famSet.includes(dd):wc.fr>0,fut=+new Date(dd+'T00:00')>now();return `<button type="button" class="d ${on?'done':''} ${i===4?'fri':''}" data-dd="${fid}|${dd}" data-wk="${key}" ${fut?'disabled':''}><b>${on?'✓':'+'}</b>${['Mon','Tue','Wed','Thu','Fri'][i]}<br><small>${on?money(i<4?dailyOf(wkRate):friRate):(i===4?'+'+money(friRate):'$0.00')}</small></button>`}).join('')}</div>
  <button class="btn" type="button" id="to_setbal">🎯 Set past due &amp; due next (simple)</button><p class="hint" style="margin-top:8px">Or adjust below. Past due is for the whole family; Current week is this card’s week. To record money received, use Add Payment.</p>
  <div class="adjcards">
   <div class="duecard pd-card ${pdNow>0.004?'late':'clear'}"><span class="chip ${pdNow>0.004?'red':'green'}">${pdNow>0.004?'⚠':'✓'}</span><span class="lbl">Past due</span><div class="amt">${sgn(pdNow)}</div><div class="when">${pdNow>0.004?'across all earlier weeks':'Nothing past due'}</div></div>
@@ -515,7 +558,7 @@ function invoiceView(){const m=location.hash.match(/^#invoice=(.+)$/);if(!m)retu
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render()});
 setInterval(()=>{try{lpTick()}catch(e){};$('#clock').textContent=new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});document.querySelectorAll('.timer[data-start]').forEach(t=>{if(t.dataset.start){const d=dur(Date.now()-t.dataset.start);t.innerHTML=RM?d:d.slice(0,-1)+'<span class="tick">'+d.slice(-1)+'</span>'}})},1000);
 addEventListener('hashchange',()=>{if(!invoiceView())location.reload()});
-ready.then(()=>{if(!invoiceView())render()});
+ready.then(()=>{if(!invoiceView()){render();try{showNotice()}catch(e){}}});
 addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 if(!NATIVE&&'serviceWorker'in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
-window.__ls={D:()=>D,livePay,livePayCfg,lpHtml,famToggle,avgCareH,moneyData,moneyHtml,pdPopup,pdPopupNew,pastDueStrip,pastDueFams,ssRows,famMax,unionMs,sitIv,schIv,editVisit,genStatements,lastMonth,setLoc,schoolMs,weekCalc,monthWeeks,weekBill,ledger,statement,rateAt,editWeek,applyAdjustment,setBalances,famNow,adjLabel,dailyOf,careAmt,invText,invLink,invHtml,b64d,setNow,now,save:()=>save(),Store,ready,render};
+window.__ls={D:()=>D,livePay,livePayCfg,lpHtml,famToggle,avgCareH,moneyData,moneyHtml,pdPopup,pdPopupNew,pastDueStrip,pastDueFams,ssRows,famMax,unionMs,sitIv,schIv,editVisit,genStatements,lastMonth,setLoc,schoolMs,weekCalc,monthWeeks,weekBill,ledger,statement,rateAt,editWeek,applyAdjustment,setBalances,clearPin,famNow,famNowRaw,toggleDay,healV1010,showNotice,adjLabel,dailyOf,careAmt,invText,invLink,invHtml,b64d,setNow,now,save:()=>save(),Store,ready,render};
