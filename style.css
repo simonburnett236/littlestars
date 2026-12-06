@@ -223,3 +223,9 @@ main.enter{animation:enter .35s cubic-bezier(.2,.8,.2,1)}@keyframes enter{from{o
 .days.five .d.fri b{border-color:#e6c36a;color:#9a6b00}.days.five .d.fri.done b{background:linear-gradient(145deg,#f4c95d,#d89a1a);color:#fff;border:0}
 .days.five .d small{font-weight:800}
 #sheet .days.five .d{color:#2b3566}
+/* v1.0.11 Total balance */
+.totalbal{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 10px;margin-top:10px;padding:12px 14px;border-radius:16px;background:linear-gradient(145deg,#2f3a6e,#4a5896);color:#fff}
+.totalbal span{font-weight:800;font-size:.9rem;letter-spacing:.02em;text-transform:uppercase;opacity:.9}.totalbal b{font-size:1.5rem;font-weight:900}.totalbal small{flex-basis:100%;opacity:.8;font-weight:600}
+.pd-strip .pd-total{display:flex;justify-content:space-between;gap:8px;margin-top:6px;padding:8px 10px;border-radius:12px;background:#fff;color:#2f3a6e;font-size:.92rem;font-weight:800}
+.sbprev{margin:8px 2px;padding:10px 12px;border-radius:12px;background:#eef1ff;color:#2f3a6e;font-size:.9rem}
+.sbwarn{margin:8px 2px;padding:10px 12px;border-radius:12px;background:#fff4e0;color:#7a4b00;font-size:.88rem;font-weight:700}
